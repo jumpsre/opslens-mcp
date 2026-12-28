@@ -1,0 +1,10 @@
+{
+  "services": {
+    "orders": {
+      "unit":"orders.service",
+      "file":"/etc/orders/config.json",
+      "fields":[["database","server"]]
+    }
+  },
+  "endpoints":{"192.0.2.40:5432":"db-vip"}
+}

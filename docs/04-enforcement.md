@@ -6,7 +6,7 @@
 
 管理员通过独立 Ansible 作业在测试主机创建 ai-audit，无 sudo 和敏感组权限。登录 shell 需能启动固定程序。家目录、启动文件、授权密钥、采集器及所有上级目录均由 root 控制。按环境使用独立密钥，网关严格校验主机指纹。目标只允许网关来源。
 
-以下仅为 OpenSSH 配置片段。采集器尚未实现，不能直接上线。
+以下仅为 OpenSSH 配置片段。采集器见 [collector.py](../opslens/collector.py)，须先在测试机验证。
 
 ```sshconfig
 Match User ai-audit

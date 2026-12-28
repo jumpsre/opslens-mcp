@@ -1,0 +1,4 @@
+{
+  "app-01": {"domain":"center-a","upstreams":["db-vip"],"observed":["db-vip"],"load":1400},
+  "app-02": {"domain":"center-b","upstreams":["db-vip"],"observed":[],"load":100}
+}

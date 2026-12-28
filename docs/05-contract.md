@@ -2,6 +2,8 @@
 
 建议使用 Streamable HTTP 和 TLS，入口为 https://mcp.example:8443/mcp 。按客户端绑定短期授权，服务端检查资源受众和用户权限。工具标注 readOnlyHint 仅供客户端理解，详见 [MCP ToolAnnotations](https://modelcontextprotocol.io/specification/2025-11-25/schema#toolannotations)。
 
+已实现子集与限制见 [试点操作手册](10-runbook.md)。下表包含后续规划。
+
 ## 工具清单
 
 除 list_hosts 外，远程工具以 host_id 定位授权资产。资源 ID 必须来自该资产的授权索引。M1 先实现星号项。

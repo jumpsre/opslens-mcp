@@ -2,7 +2,18 @@
 
 面向 Linux 多主机环境的只读巡检与应用架构评估项目。让 AI 沿着应用依赖继续查询，在隔离工作区生成有证据的架构图、风险清单和整改方案。
 
-**当前阶段为设计稿 v0.1。** 仓库包含设计文档、接口示例与验收计划，尚无可运行服务。所有地址和案例均为示例。生产接入前须通过隔离与只读验收。
+**v0.1 试点版** · Python 3.11+。包含 10 个只读 MCP 工具、Linux 采集器、HTTPS 网关、SQLite 审计和双中心架构报告。生产接入前须独立完成隔离与授权验收。
+
+## 先看一份报告
+
+在项目根目录运行，使用模拟数据，无需密钥、联网或安装依赖。
+
+```bash
+python3 -m opslens.cli demo examples/demo.json > snapshot.json
+python3 -m opslens.cli report snapshot.json
+```
+
+[安装与客户端接入](docs/10-runbook.md) · [网关示例](examples/gateway.json) · [目标机示例](examples/collector.json) · [架构评估 Skill](skills/architecture-review/SKILL.md)
 
 ## 从一个问题开始
 

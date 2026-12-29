@@ -13,6 +13,13 @@ BIN_DIRS = {
     "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
     "find": ("/bin", "/usr/bin"),
     "docker": ("/bin", "/usr/bin", "/usr/local/bin"),
+    "lslogins": ("/bin", "/usr/bin"),
+    "cvtsudoers": ("/bin", "/usr/bin"),
+    "sshd": ("/sbin", "/usr/sbin"),
+}
+APPROVED = {
+    "ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f",
+    "docker ps -a --no-trunc --format json", "lslogins -p -a --export", "cvtsudoers -f json /etc/sudoers", "sshd -T",
 }
 
 
@@ -26,53 +33,74 @@ def catalog_sudo_commands():
     return commands
 
 
-def template_rules():
-    """(user, command) pairs granted by the template."""
-    rules = []
+def parse_template():
+    """Return (aliases, rules): alias name -> commands, and (user, referenced names) per rule line."""
+    aliases, rules = {}, []
     for line in TEMPLATE.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or line.startswith("Defaults"):
             continue
-        match = re.fullmatch(r"(\S+) ALL=\(root\) NOPASSWD: (.+)", line)
-        if not match:
+        alias = re.fullmatch(r"Cmnd_Alias ([A-Z][A-Z0-9_]*) = (.+)", line)
+        rule = re.fullmatch(r"(\S+) ALL=\(root\) NOPASSWD: (.+)", line)
+        if alias:
+            if alias.group(1) in aliases:
+                raise AssertionError(f"duplicate alias {alias.group(1)}")
+            aliases[alias.group(1)] = [command.strip() for command in alias.group(2).split(",")]
+        elif rule:
+            rules.append((rule.group(1), [name.strip() for name in rule.group(2).split(",")]))
+        else:
             raise AssertionError(f"unexpected sudoers line: {line}")
-        rules += [(match.group(1), command.strip()) for command in match.group(2).split(",")]
-    return rules
+    return aliases, rules
+
+
+def granted_commands():
+    aliases, rules = parse_template()
+    return {command for _, names in rules for name in names for command in aliases[name]}
 
 
 class Deploy(unittest.TestCase):
-    def test_catalog_has_sudo_entries(self):
-        self.assertIn("ss -H -lntup", catalog_sudo_commands())
+    def test_catalog_sudo_entries_are_the_approved_set(self):
+        # A new sudo command needs the user's approval; this list is that record.
+        self.assertEqual(catalog_sudo_commands(), APPROVED)
 
-    def test_rules_match_catalog(self):
+    def test_granted_commands_match_catalog(self):
         commands = catalog_sudo_commands()
         self.assertEqual({c.split()[0] for c in commands}, set(BIN_DIRS))
         expected = {f"{d}/{c}" for c in commands for d in BIN_DIRS[c.split()[0]]}
-        self.assertEqual({command for _, command in template_rules()}, expected)
+        self.assertEqual(granted_commands(), expected)
 
-    def test_m2_commands_present(self):
-        self.assertEqual(catalog_sudo_commands(), {
-            "ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f",
-            "docker ps -a --no-trunc --format json"})
+    def test_one_alias_per_command(self):
+        aliases, _ = parse_template()
+        self.assertEqual(len(aliases), len(APPROVED))
+        for name, commands in aliases.items():
+            # Drop the directory: "/usr/sbin/ss -H -lntup" -> "ss -H -lntup".
+            bare = {command.split("/")[-1] if " " not in command else
+                    command.split()[0].rsplit("/", 1)[1] + " " + command.split(" ", 1)[1] for command in commands}
+            self.assertEqual(len(bare), 1, f"{name} mixes different commands")
+            self.assertIn(next(iter(bare)), APPROVED)
 
-    def test_single_dedicated_user(self):
-        self.assertEqual({user for user, _ in template_rules()}, {"opslens-ro"})
+    def test_rule_references_every_alias_exactly_once(self):
+        aliases, rules = parse_template()
+        self.assertEqual(len(rules), 1)
+        user, names = rules[0]
+        self.assertEqual(user, "opslens-ro")
+        self.assertEqual(sorted(names), sorted(aliases))
+        self.assertEqual(len(names), len(set(names)))
 
     def test_no_wildcards_or_all(self):
-        for _, command in template_rules():
+        for command in granted_commands():
             self.assertTrue(command.startswith("/"), command)
             self.assertIsNone(re.search(r"[*?\[\]!]", command), command)
-            self.assertNotEqual(command, "ALL")
             self.assertNotIn("ALL", command.split())
+
+    def test_no_sudoers_special_characters_in_commands(self):
+        # ',', ':', '=' and backslash would need escaping in sudoers and change what is matched.
+        for command in granted_commands():
+            self.assertIsNone(re.search(r"[:=\\]", command), command)
 
     def test_template_is_the_contract_block(self):
         block = re.search(r"## sudoers 模板内容\n```\n(.*?)```", CATALOG.read_text(encoding="utf-8"), re.S)
         self.assertEqual(TEMPLATE.read_text(encoding="utf-8"), block.group(1))
-
-    def test_no_sudoers_special_characters_in_commands(self):
-        # ',', ':', '=' and '\\' would need escaping in sudoers and change what is matched.
-        for _, command in template_rules():
-            self.assertIsNone(re.search(r"[:=\\\\]", command), command)
 
     def test_visudo_syntax(self):
         visudo = shutil.which("visudo") or "/usr/sbin/visudo"

@@ -46,19 +46,24 @@ sudo chmod 0600 /home/opslens-ro/.ssh/authorized_keys
 ```bash
 sudo visudo -cf ./opslens-ro                                  # 先做语法检查，必须显示 parsed OK
 sudo install -m 0440 -o root -g root ./opslens-ro /etc/sudoers.d/opslens-ro
-sudo -l -U opslens-ro                                         # 确认只列出下表的四条命令
+sudo -l -U opslens-ro                                         # 确认只列出下表的七条命令
 ```
 
-模板一共授权四条命令，每条的参数都是写死的。sudo 要求参数逐字相同，所以无法在这些命令后面追加任何参数。
+模板一共授权七条命令，每条的参数都是写死的。sudo 要求参数逐字相同，所以无法在这些命令后面追加任何参数。
 
-| 命令 | 用于 | 没有它时 |
-|---|---|---|
-| `ss -H -lntup` | 监听端口归属到进程 | 只能看到端口，其他用户进程的归属为空 |
-| `ss -H -tnp state established` | 已建立的连接归属到进程（核对依赖关系） | 只有地址和端口，看不出是哪个应用的连接 |
-| `find /var/spool/cron -type f` | 列出哪些用户有个人 crontab（只取文件名，不读内容） | 个人 crontab 不可见，只能看到系统级 cron 和定时器 |
-| `docker ps -a --no-trunc --format json` | 容器清单 | 容器工具返回权限不足 |
+| 别名 | 命令 | 用于 | 没有它时 |
+|---|---|---|---|
+| `OL_LISTEN` | `ss -H -lntup` | 监听端口归属到进程 | 只能看到端口，其他用户进程的归属为空 |
+| `OL_CONN` | `ss -H -tnp state established` | 已建立的连接归属到进程（核对依赖、集群对端） | 只有地址和端口，看不出是哪个应用的连接 |
+| `OL_CRON` | `find /var/spool/cron -type f` | 列出哪些用户有个人 crontab（只取文件名，不读内容） | 个人 crontab 不可见 |
+| `OL_DOCKER` | `docker ps -a --no-trunc --format json` | 容器清单 | 容器工具返回权限不足 |
+| `OL_LOGINS` | `lslogins -p -a --export` | 账户口令是否为空、是否锁定、过期策略（只输出状态，不输出口令哈希） | 口令状态一律"无法判断" |
+| `OL_SUDOERS` | `cvtsudoers -f json /etc/sudoers` | 主机上全部 sudo 授权：谁有通用 sudo、谁免密 | sudo 授权检查不可用 |
+| `OL_SSHD` | `sshd -T` | sshd 最终生效的配置（测试模式，不启动服务） | 只能读配置文件原文，看不到默认值和 Include；RHEL 系通常连原文也读不到 |
 
-**每条规则可以单独删除。** 模板里每条命令独占一行并带注释，不想授权哪条就删掉那一行；对应的工具会降级，其他工具不受影响。没装 Docker 的主机可以删掉最后一行。
+**每条可以单独去掉。** 模板里每条命令是一个 `Cmnd_Alias`，最后一行把它们列在一起。不想授权哪条：删掉它的 `Cmnd_Alias` 行，并从最后一行的列表里去掉它的名字（两处都要改，否则 `visudo -cf` 会报错）。对应的工具会降级并说明缺口，其他工具不受影响。没装 Docker 的主机可以去掉 `OL_DOCKER`。
+
+本版本**没有**纳入读取防火墙规则（`nft list ruleset`、`iptables-save`）和 RHEL 系安全更新清单（`dnf updateinfo`）的 sudo 命令。因此防火墙检查只能报告服务是否在运行，补丁检查只支持 Debian/Ubuntu。
 
 模板不含通配符，不授权任何可以读任意文件、起子进程或修改系统的程序。请不要在里面追加其他命令；OpsLens 后续版本需要新命令时会随版本更新这份模板，并在变更记录中说明。
 
@@ -133,7 +138,7 @@ opslens check-host app-01
 | groups | 不属于任何高权限组 | 把账户移出该组 |
 | home | 家目录不可被组或其他用户写入 | `chmod go-w` |
 | sudo-rules | 没有通用 sudo，也没有模板之外的命令 | 删除多余的 sudo 规则 |
-| sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker | 四条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
+| sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker、sudo-logins、sudo-sudoers、sudo-sshd | 七条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
 | log-groups | 账户在 `systemd-journal` 与 `adm` 组 | 仅警告：`read_journal` 或 `/var/log` 下的日志读不到。RHEL 系没有 `adm` 组属正常 |
 
 任何一项不通过，命令以退出码 1 结束。先修正再使用。

@@ -15,6 +15,7 @@ depends_on:
 - BE-004
 - BE-005
 - BE-006
+- BE-012
 contracts:
 - contracts/python-api.md
 - contracts/errors.md

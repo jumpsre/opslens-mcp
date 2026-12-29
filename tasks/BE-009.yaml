@@ -11,6 +11,7 @@ risk: medium
 depends_on:
 - BE-007
 - BE-008
+- BE-012
 contracts:
 - contracts/tools.json
 - contracts/catalog.md

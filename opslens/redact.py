@@ -31,6 +31,9 @@ _PREFIX = r"""
 """
 _TEXT_PREFIX = r"""
     (?P<user>(?<!\S)(?-i:--user(?:=|[ \t]+)|-u[ \t]+))(?=["']?[^\s:"']+:)
+  | (?:^[ \t]*+)?\bAuthorization\b(?P<colon>[ \t]*+:)?[ \t]*+(?P<wrapper>["']?)
+    (?P<scheme>Basic|Bearer|Digest|Token)(?=[ \t;"'\r\n]|$)[ \t]*+
+  | ^[ \t]*+sentinel[ \t]+(?P<sentinel>auth[-_.]*(?:pass|user))[ \t]+\S++[ \t]++(?=[^\s\#])
   | ^[ \t]*+(?P<line_key>\w[\w.-]*)[ \t]++(?=["']|[^\s=:]\S*+[ \t]*\r?$)
   | <(?P<tag>[\w.-]+)(?P<attrs>(?:\s++[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*+)\s*/?>
   | \b(?:name|key)\s*=\s*(?P<attr_quote>["'])(?P<attr>[\w.-]+)(?P=attr_quote)
@@ -67,6 +70,29 @@ _QUOTED = re.compile(r'''"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'
 _NEXT_COOKIE = re.compile(r"""["']?[ \t]*;[ \t]*(?=[\w.-]+=)""")
 _WORD = re.compile(r"[^\s,;&}]+")
 _ARGUMENT = re.compile(r"\S+")
+_HEADER_VALUE = re.compile(r"""[^;"'\r\n]+""")
+_DIGEST_VALUE = re.compile(r"[^;\r\n]+")
+
+
+def _header_span(text: str, match: re.Match[str]) -> tuple[int, int]:
+    start = match.end()
+    if start == match.end("scheme") or text.startswith((";", "\r", "\n"), start):
+        return start, start
+    # Quotes may enclose the whole header, the scheme and value, or just the value.
+    opening = match.start("wrapper") if match["wrapper"] else match.start() - 1
+    if opening >= 0 and (quoted := _QUOTED.match(text, opening)) and quoted.end() > start:
+        return start, quoted.end() - 1
+    if text.startswith(("'", '"'), start):
+        return _value_span(text, start, False)
+    # Colon headers in logs can be followed by unrelated fields such as status=200.
+    if match["scheme"].lower() == "digest":
+        pattern = _DIGEST_VALUE
+    elif match["colon"]:
+        pattern = _WORD
+    else:
+        pattern = _HEADER_VALUE
+    value = pattern.match(text, start)
+    return (start, start + len(value[0].rstrip())) if value else (start, start)
 
 
 def _sensitive_key(normalized: str) -> bool:
@@ -180,7 +206,9 @@ def _spans(text: str, *, command: bool) -> Iterator[tuple[int, int]]:
                 yield start, end
                 cursor = max(cursor, end)
             continue
-        if not command and match["user"]:
+        if not command and match["scheme"]:
+            start, end = _header_span(text, match)
+        elif not command and match["user"]:
             # Quotes may enclose either the entire pair or only the password.
             if text[cursor] in "'\"":
                 start, end = _value_span(text, cursor, True)
@@ -198,7 +226,7 @@ def _spans(text: str, *, command: bool) -> Iterator[tuple[int, int]]:
         else:
             key = match["key"] or match["option"]
             cookie = bool(match["cookie"]) or match.start() == next_cookie
-            line_key = not command and match["line_key"]
+            line_key = not command and (match["line_key"] or match["sentinel"])
             if not command:
                 key = key or line_key or match["attr"]
             suffix = False

@@ -143,6 +143,33 @@ class RedactTests(unittest.TestCase):
                 self.check(f"  {key}\t{SECRET}  \r\n", f"  {key}\t{MASK}  \r\n", 1)
                 self.check(f'{key} "{SECRET} more"', f'{key} "{MASK}"', 1)
 
+    def test_authorization_directives(self) -> None:
+        for template in (
+            'proxy_set_header Authorization "Basic {}";',
+            'RequestHeader set Authorization "Bearer {}"',
+            "  Authorization 'Token {}'",
+            'Authorization:"Digest {}"',
+            'curl -H "Authorization: Basic {}" path',
+            'Authorization"Bearer {}";',
+            "Authorization Basic {}; next",
+            "Authorization: Token {}",
+        ):
+            with self.subTest(template=template):
+                self.check(template.format(SECRET), template.format(MASK), 1)
+        self.check(f"Authorization Digest id={SECRET}, response={SECRET};",
+                   f"Authorization Digest {MASK};", 1)
+        for source in ('proxy_set_header Authorization "Basic";', "Authorization Bearer",
+                       "Authorization: Basic", 'RequestHeader unset Authorization'):
+            self.check(source, source, 0)
+
+    def test_sentinel_directives(self) -> None:
+        for prefix in ("sentinel auth-pass mymaster ", "  SENTINEL AUTH_PASS\tcluster-1 ",
+                       "sentinel auth-user mymaster "):
+            with self.subTest(prefix=prefix):
+                self.check(prefix + SECRET, prefix + MASK, 1)
+                self.check(f'{prefix}"{SECRET} more"\nport 80', f'{prefix}"{MASK}"\nport 80', 1)
+        self.check("sentinel auth-pass mymaster", "sentinel auth-pass mymaster", 0)
+
     def test_xml(self) -> None:
         url_template = urlunsplit(("https", "demo:{}@example.invalid", "", "", ""))
         for template in (

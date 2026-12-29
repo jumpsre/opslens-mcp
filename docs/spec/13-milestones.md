@@ -22,7 +22,7 @@
 ### M2 排查与交维
 - 目标：能读配置和日志，支撑故障排查和整改方案。
 - 包含用户故事：US-02、US-04。
-- 范围：`read_config`、`list_directory`、`read_journal`、`read_log`、`get_process_detail`、`list_connections`、`get_network_config`、`get_kernel_params`、`get_scheduled_tasks`、`get_io_stats`、`list_containers`、`get_runtime_info`；路径策略与完整脱敏；敏感级别；Skills `handover-review`、`troubleshooting`。
+- 范围：`read_config`、`list_directory`、`read_journal`、`read_log`、`get_process_detail`、`list_connections`、`get_network_config`、`get_kernel_params`、`get_scheduled_tasks`、`get_io_stats`、`list_containers`（`get_runtime_info` 在契约设计时移除）；路径策略与完整脱敏；敏感级别；Skills `handover-review`、`troubleshooting`。
 - 验收标准：合成密钥测试集零泄漏；路径穿越测试通过；两个 Skill 在测试机上各跑通一个案例。
 - 退出条件：集成测试报告无 FAIL。
 
@@ -59,10 +59,13 @@ M1 共 17 张。M2、M3 在各自里程碑开始、契约补充后拆解。
 | FE-003 | Skills：部署材料核对与日常巡检 | claude | INF-001 | 低 | M1 |
 | DOC-001 | README 与客户端接入文档 | claude | FE-001、FE-002、QA-001 | 低 | M1 |
 
-契约工具与实现任务的对应：`list_hosts`、`get_host_facts` → BE-008；`get_resource_usage`、`get_disk_usage` → BE-010；`list_processes`、`list_services`、`get_service_detail`、`list_listeners` → BE-009。
+M2 的任务卡见 `tasks/`（BE-019 至 BE-032、QA-002、FE-010 至 FE-012、DOC-002、CT-002 至 CT-004），全部 DONE。工具与实现任务的对应：`read_config`、`list_directory`、`read_log` → BE-027；`read_journal`、`get_scheduled_tasks` → BE-028；`get_process_detail`、`get_kernel_params`、`get_io_stats` → BE-029；`list_connections`、`get_network_config`、`list_containers` → BE-030。
+
+M1 契约工具与实现任务的对应：`list_hosts`、`get_host_facts` → BE-008；`get_resource_usage`、`get_disk_usage` → BE-010；`list_processes`、`list_services`、`get_service_detail`、`list_listeners` → BE-009。
 
 ## 进度记录
 | 日期 | 里程碑 | 已合并/总数 | 备注 |
 |---|---|---|---|
 | 2026-12-29 | 规划 | — | 完成初版审阅与计划草案，待用户批准 |
 | 2026-12-29 | M1 | 20/20 | 原定 17 张，审核中追加 CT-001（契约 0.2.2）、BE-012（命令目录同步）、BE-013（单元不存在的提示）。集成测试无 FAIL，5 项需真实目标机的检查 NOT RUN，见 `docs/reports/integration-2026-12-29.md` |
+| 2026-12-29 | M2 | 22/22 | 原定 18 张，追加 CT-002（契约 0.3.0）、CT-003（0.3.1）、CT-004（0.3.2）、BE-032（收尾整理）。11 个新工具、路径策略、文本脱敏、4 条 sudo 规则、两个新 Skill。集成测试无 FAIL，6 项需真实目标机或客户端的检查 NOT RUN，见 `docs/reports/integration-2026-12-29-m2.md` |

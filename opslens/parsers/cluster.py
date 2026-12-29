@@ -10,32 +10,18 @@ from . import ParseError
 from .host import parse_addresses
 
 
-# A command line may quote class names or options from unrelated documentation.
-FRAGMENT_LAUNCHERS = {
-    "kafka": ("java",),
-    "rocketmq": ("java",),
-    "zookeeper": ("java",),
-    "nacos": ("java",),
-    "elasticsearch": ("java",),
-    "patroni": ("python*", "patroni"),
-}
-
-
 @dataclass(frozen=True)
 class Software:
     name: str
     category: str
     comms: tuple[str, ...] = ()
     fragments: tuple[str, ...] = ()
-    fragment_comm: str | None = None
+    fragment_comms: tuple[str, ...] = ()
 
     def matches(self, comm: str, cmdline: str) -> bool:
         if comm in self.comms:
             return True
-        if not self.fragments or (self.fragment_comm and comm != self.fragment_comm):
-            return False
-        launchers = FRAGMENT_LAUNCHERS.get(self.name)
-        if launchers and not any(fnmatchcase(comm, pattern) for pattern in launchers):
+        if not self.fragment_comms or not any(fnmatchcase(comm, pattern) for pattern in self.fragment_comms):
             return False
         return any(fragment in cmdline for fragment in self.fragments)
 
@@ -47,21 +33,21 @@ KNOWN_SOFTWARE = (
     Software("envoy", "load-balancer", ("envoy",)),
     Software("pacemaker", "cluster-manager", ("pacemakerd", "pacemaker-controld", "crmd")),
     Software("corosync", "cluster-manager", ("corosync",)),
-    Software("patroni", "cluster-manager", fragments=("patroni",)),
+    Software("patroni", "cluster-manager", fragments=("patroni",), fragment_comms=("patroni", "python*")),
     Software("mysql", "database", ("mysqld", "mariadbd")),
     Software("postgres", "database", ("postgres", "postmaster")),
     Software("mongodb", "database", ("mongod", "mongos")),
     Software("redis", "cache", ("redis-server",)),
-    Software("redis-sentinel", "cache", ("redis-sentinel",), ("[sentinel]",), "redis-server"),
+    Software("redis-sentinel", "cache", ("redis-sentinel",), ("[sentinel]",), ("redis-server",)),
     Software("memcached", "cache", ("memcached",)),
-    Software("kafka", "queue", fragments=("kafka.Kafka",)),
-    Software("rabbitmq", "queue", fragments=("rabbit",), fragment_comm="beam.smp"),
-    Software("rocketmq", "queue", fragments=("NamesrvStartup", "BrokerStartup")),
-    Software("zookeeper", "coordination", fragments=("QuorumPeerMain",)),
+    Software("kafka", "queue", fragments=("kafka.Kafka",), fragment_comms=("java",)),
+    Software("rabbitmq", "queue", fragments=("rabbit",), fragment_comms=("beam.smp",)),
+    Software("rocketmq", "queue", fragments=("NamesrvStartup", "BrokerStartup"), fragment_comms=("java",)),
+    Software("zookeeper", "coordination", fragments=("QuorumPeerMain",), fragment_comms=("java",)),
     Software("etcd", "coordination", ("etcd",)),
     Software("consul", "coordination", ("consul",)),
-    Software("nacos", "registry", fragments=("nacos-server", "com.alibaba.nacos")),
-    Software("elasticsearch", "search", fragments=("org.elasticsearch",)),
+    Software("nacos", "registry", fragments=("nacos-server", "com.alibaba.nacos"), fragment_comms=("java",)),
+    Software("elasticsearch", "search", fragments=("org.elasticsearch",), fragment_comms=("java",)),
     Software("kubernetes", "orchestration", (
         "kubelet", "kube-apiserver", "kube-controller", "kube-scheduler", "kube-proxy",
     )),

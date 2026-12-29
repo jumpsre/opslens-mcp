@@ -1,0 +1,104 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-008
+title: 网关调用链与资产工具
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-001
+- BE-002
+- BE-003
+- BE-004
+- BE-005
+- BE-006
+contracts:
+- contracts/python-api.md
+- contracts/errors.md
+- contracts/catalog.md
+- contracts/tools.json
+- contracts/schemas/envelope.json
+- contracts/schemas/error.json
+- contracts/schemas/tools/list_hosts.json
+- contracts/schemas/tools/get_host_facts.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/11-data-persistence.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/gateway.py（调用链）、opslens/tools/ 的处理器机制，以及 list_hosts、get_host_facts 两个工具。
+
+  Gateway（接口见 contracts/python-api.md）：call() 从不抛异常，按 contracts/errors.md 的固定顺序执行：
+  1. 工具名在 TOOLS 中且参数通过 toolspec.validate_arguments，否则 INVALID_ARGUMENT；
+  2. 限速（policy.RateLimiter），否则 RATE_LIMITED；
+  3. 授权：list_hosts 以外的工具用 policy.authorize + tool_allowed，否则 DENIED（消息不区分不存在与无权限）；
+  4. 审计 START（AuditStore.start，经 asyncio.to_thread）；失败返回 AUDIT_UNAVAILABLE 且不执行任何命令；
+  5. 执行处理器（全局并发用 Semaphore(config.global_concurrency)；工具总时限 60 秒，超出为 TIMEOUT）；
+  6. 组装信封（schema_version "0.2"；request_id 为 uuid4().hex；evidence_id 为 "E-" + 12 位十六进制；
+     observed_at 为 UTC、以 Z 结尾；partial 当且仅当 gaps 非空；redactions 为累计替换次数）；
+  7. 写证据（与返回给模型的内容完全相同）和审计 END（状态 OK、PARTIAL 或错误码；commands 列表含条目 id、是否 sudo、
+     退出码、耗时、输出字节数）。END 写入失败返回 AUDIT_UNAVAILABLE。
+  未知工具名的审计记录 tool 为 NULL；未授权的 host_id 不写入审计的 host_id 列；未通过校验的参数不落库。
+  任何未预期异常 → INTERNAL；脱敏函数抛出的异常 → REDACTION_FAILED（为此定义并使用专用异常包装）。
+  错误消息为固定英文短句，不含目标机输出与 stderr。
+
+  处理器上下文 ToolContext 提供：
+  - host: HostConfig、arguments、withheld: 需隐去的字段（来自 policy.withhold_fields）；
+  - async run(entry_id, **params) -> ExecResult：经 catalog.render 渲染后调用 Transport，记录到审计的 commands；
+    主机 sudo=False 时，sudo 条目不执行，直接等同权限被拒；
+  - 按 catalog.md 执行规则第 6 条分类结果的辅助：is_permission_denied、is_unsupported（127）、timed_out；
+  - gap(code, detail, field=None)；redact_cmdline/redact_text 的包装（累计 redactions）。
+  连接层失败（ExecResult.failure 非空）由上下文统一抛出内部异常，网关转为 UNAVAILABLE 并在 details.reason 给出 connect/auth/host_key。
+  opslens/tools/__init__.py 用 pkgutil 发现本包内模块并合并各模块的 HANDLERS；gateway.TOOLS 为已发现工具名的有序元组。
+
+  工具（opslens/tools/inventory.py）：
+  - list_hosts：不连接主机；返回全部主机的 host_id、address、labels、sensitivity、tool_groups、sudo；label 参数按 key=value 过滤。
+  - get_host_facts：执行 host.* 九个条目并用 parsers.host 解析。host.virt 退出码 1 且输出 none 为正常；
+    host.timesync 不支持时 time_synchronized 为 None 并记 UNSUPPORTED 缺口；个别命令解析失败时对应字段按模式允许置 None 并记 PARSE_FAILED，
+    模式不允许为 null 的必填字段（hostname、kernel、arch、uptime_s、cpu_count、mem_total_kib）取不到时，整个调用返回错误 UNSUPPORTED。
+
+  测试 tests/test_gateway.py（假 Transport、":memory:" 审计库）覆盖调用链每一步与每个错误码；
+  tests/test_tools_inventory.py 覆盖两个工具。
+acceptance:
+- errors.md 中 10 个错误码各有至少一个测试触发并断言结果符合 contracts/schemas/error.json
+- 校验顺序正确：未授权主机上的非法参数得到 INVALID_ARGUMENT，合法参数得到 DENIED，两种情形假 Transport 均未被调用
+- 审计库不可写时返回 AUDIT_UNAVAILABLE 且假 Transport 未被调用
+- 成功调用后审计有 START、END 两行，证据 payload 与返回值逐字节相同（键排序 JSON 比较）
+- list_hosts、get_host_facts 的结果通过 contracts/validate.py 的 check_result；partial 与 gaps 一致
+- 连接失败三种 reason 均返回 UNAVAILABLE 并带 details.reason
+scope:
+  allow:
+  - opslens/gateway.py
+  - opslens/tools/__init__.py
+  - opslens/tools/inventory.py
+  - tests/test_gateway.py
+  - tests/test_tools_inventory.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: contracts
+    run: python3 contracts/validate.py
+    timeout_sec: 60
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: tools-inventory
+    run: python3 -m unittest discover -s tests -p "test_tools_inventory*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

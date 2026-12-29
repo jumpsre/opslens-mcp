@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hostname", "os", "kernel", "arch", "uptime_s", "virtualization", "cpu_count", "mem_total_kib", "time_synchronized", "addresses"],
+  "properties": {
+    "hostname": {"type": "string", "maxLength": 255},
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "pretty_name"],
+      "properties": {
+        "id": {"type": ["string", "null"]},
+        "version": {"type": ["string", "null"]},
+        "pretty_name": {"type": ["string", "null"]}
+      }
+    },
+    "kernel": {"type": "string"},
+    "arch": {"type": "string"},
+    "uptime_s": {"type": "integer", "minimum": 0},
+    "virtualization": {"type": ["string", "null"]},
+    "cpu_count": {"type": "integer", "minimum": 1},
+    "mem_total_kib": {"type": "integer", "minimum": 0},
+    "time_synchronized": {"type": ["boolean", "null"]},
+    "addresses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["interface", "family", "address", "prefix_len"],
+        "properties": {
+          "interface": {"type": "string"},
+          "family": {"enum": ["ipv4", "ipv6"]},
+          "address": {"type": "string"},
+          "prefix_len": {"type": "integer", "minimum": 0, "maximum": 128}
+        }
+      }
+    }
+  }
+}

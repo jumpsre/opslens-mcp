@@ -1,0 +1,61 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-002
+title: 命令行与文本脱敏
+owner: codex
+type: security
+skills:
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- INF-001
+contracts:
+- contracts/python-api.md
+- contracts/errors.md
+context_files:
+- docs/spec/12-security.md
+description: |
+  实现 opslens/redact.py，接口见 contracts/python-api.md 的 `opslens.redact` 一节。
+
+  redact_cmdline(text) 与 redact_text(text) 返回 (脱敏文本, 替换次数)。被遮盖的值替换为字面量 [REDACTED]，
+  保留键名和周围结构；不得输出原值的哈希、长度或任何可逆信息。函数内部异常向上抛出，不得吞掉后返回原文。
+
+  必须覆盖：
+  - 选项：--password=x、--password x、--db-pass=x、-Dspring.datasource.password=x、-Dkey.secret=x；
+  - mysql 风格 -pSECRET（仅当程序名为 mysql、mysqldump、mysqladmin、mariadb 时）；
+  - 环境变量与键值：DB_PASSWORD=x、API_TOKEN=x、password: x、"password": "x"、secret = x；
+  - URL 凭据：scheme://user:pass@host 只遮盖 pass；JDBC 串中的 password=x;
+  - 私钥块：-----BEGIN ... PRIVATE KEY----- 到 END 之间整体替换；
+  - Authorization: Bearer x、Basic x。
+  键名判定不区分大小写，包含 pass、pwd、secret、token、credential、apikey、api_key、access_key、private_key 任一子串即敏感。
+  已经是 [REDACTED] 的值不重复计数。不要遮盖普通路径、端口、-Xmx4g 之类非敏感参数。
+
+  测试用合成值（如 S3cr3t-EXAMPLE），断言输出中不含该值、键名仍在、计数正确；并包含不应被遮盖的反例。
+acceptance:
+- python-api.md 列出的每种命令行形态都有测试，输出不含原值且保留键名
+- properties、YAML、JSON、INI、环境变量文件、日志行六种文本各有一个含密钥的样例通过
+- 至少 8 个反例（普通参数、路径、含 pass 子串但无值的词如 --passive）不被误遮盖或被合理处理并有断言
+- 对同一输入重复调用结果稳定（幂等）：redact(redact(x)[0])[0] == redact(x)[0]
+scope:
+  allow:
+  - opslens/redact.py
+  - tests/test_redact.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: redact
+    run: python3 -m unittest discover -s tests -p "test_redact*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

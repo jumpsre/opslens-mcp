@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["total_count", "services"],
+  "properties": {
+    "total_count": {"type": "integer", "minimum": 0},
+    "services": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit", "load_state", "active_state", "sub_state", "unit_file_state", "description"],
+        "properties": {
+          "unit": {"type": "string", "pattern": "\\.service$"},
+          "load_state": {"type": "string"},
+          "active_state": {"type": "string"},
+          "sub_state": {"type": "string"},
+          "unit_file_state": {"type": ["string", "null"]},
+          "description": {"type": "string", "maxLength": 300}
+        }
+      }
+    }
+  }
+}

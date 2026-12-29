@@ -1,0 +1,74 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-011
+title: CLI：接入检查与审计查询
+owner: codex
+type: backend
+skills:
+- backend-development
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-008
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+context_files:
+- docs/spec/12-security.md
+- docs/spec/02-product-requirements.md
+description: |
+  实现 opslens/cli.py 与 opslens/checkhost.py，行为见 contracts/python-api.md 的 `opslens.cli` 一节。
+
+  cli.py：argparse 子命令 serve、check-host、audit。配置路径取 --config、环境变量 OPSLENS_CONFIG、
+  ~/.config/opslens/config.toml（按此顺序）。配置错误时向 stderr 输出一行消息并以退出码 2 结束。
+  - serve：在函数内部延迟导入 opslens.server 并调用 run(config)；未安装 mcp 时输出一行安装提示并以退出码 2 结束。
+    不要创建或修改 opslens/server.py（属于另一张任务卡）；测试用 unittest.mock 替身验证延迟导入与调用。
+  - audit：从审计库读取并以表格或 --json 输出；--since 接受 ISO 8601；--host 过滤。
+  - report 子命令本期不实现，不要注册。
+  main(argv=None) 返回退出码，便于测试。
+
+  checkhost.py：async check_host(config, host_id, transport=ssh_transport) -> list[Check]，
+  Check 含 name、status（PASS、FAIL、WARN）、detail。只使用 contracts/catalog.md 的 check.* 与 net.listen_sudo 条目：
+  1. connect：执行 host.uname，区分 connect/auth/host_key 失败；
+  2. account：check.passwd 取家目录与 shell；
+  3. groups：check.groups，出现 catalog.md 列出的高权限组 → FAIL；
+  4. home：check.home，组或其他用户可写 → FAIL；
+  5. sudo-rules：check.sudo_list。解析 `sudo -n -l` 输出：出现 (ALL) ALL、(ALL : ALL) ALL、NOPASSWD: ALL → FAIL；
+     出现 catalog.md 的 sudo 条目之外的命令 → FAIL；需要口令或无任何规则 → 记为"未配置 sudo"（主机 sudo=True 时 WARN，否则 PASS）；
+  6. sudo-ss：主机 sudo=True 时执行 net.listen_sudo，成功 PASS，被拒 WARN（list_listeners 将降级）。
+  任一 FAIL 则 CLI 退出码 1。输出中不打印目标机命令的原始输出，只打印判定结论。
+  测试用假 Transport 覆盖每项检查的 PASS/FAIL/WARN。
+acceptance:
+- 三个子命令的退出码与 python-api.md 的表一致；配置错误为 2
+- serve 在 mcp 不可导入时给出提示并返回 2，其余子命令不受影响（测试中模拟导入失败）
+- check-host：高权限组、家目录可被他人写、通用 sudo、目录外 sudo 命令四种情形各自判为 FAIL 且退出码 1
+- check-host 只使用 catalog.md 中登记的条目（测试断言假 Transport 收到的 argv 全部来自 catalog.render）
+- audit --json 输出可被 json.loads 解析且不含证据 payload
+scope:
+  allow:
+  - opslens/cli.py
+  - opslens/checkhost.py
+  - tests/test_cli.py
+  - tests/test_checkhost.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: cli
+    run: python3 -m unittest discover -s tests -p "test_cli*.py" -v
+    timeout_sec: 300
+  - name: checkhost
+    run: python3 -m unittest discover -s tests -p "test_checkhost*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

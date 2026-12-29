@@ -1,0 +1,32 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_resource_usage",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "cpu": {
+      "count": 8,
+      "load1": 1.42,
+      "load5": 1.1,
+      "load15": 0.97,
+      "sample_interval_s": 1.0,
+      "busy_pct": 140,
+      "user_pct": 12.0,
+      "system_pct": 4.5,
+      "iowait_pct": 1.0,
+      "steal_pct": 0.0
+    },
+    "memory": {
+      "total_kib": 16265212,
+      "available_kib": 6120044,
+      "used_pct": 62.4,
+      "swap_total_kib": 0,
+      "swap_free_kib": 0
+    }
+  },
+  "host_id": "app-01"
+}

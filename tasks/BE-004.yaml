@@ -1,0 +1,80 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-004
+title: 加固的 SSH 执行器
+owner: codex
+type: security
+skills:
+- security-check
+- backend-development
+- backend-testing
+risk: medium
+depends_on:
+- BE-001
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+- contracts/errors.md
+context_files:
+- docs/spec/12-security.md
+- docs/spec/06-architecture.md
+description: |
+  实现 opslens/executor.py，接口见 contracts/python-api.md 的 `opslens.executor` 一节，
+  行为见 contracts/catalog.md 的"执行规则"和"SSH 调用"两节（逐条遵守）。
+
+  - wrap(argv, sudo, timeout_s) -> str：把参数数组包装成发往远端的单行命令：
+    env LC_ALL=C timeout -k 2 <秒> [sudo -n] <argv...>，每个参数 shlex.quote。
+    argv 为空、含 NUL 或换行的参数直接抛 ValueError。
+  - ssh_transport(...)：用 asyncio.create_subprocess_exec 启动 /usr/bin/ssh，参数与 catalog.md 完全一致
+    （含 ControlMaster/ControlPersist/ControlPath；<state_dir>/cm 以 0700 创建）。子进程环境只含 PATH=/usr/bin:/bin。
+    stdin 为 DEVNULL。边读边计数，stdout 超过 max_bytes 即停止读取、终止子进程并置 truncated=True。
+    本地总时限为 timeout_s + connect_timeout_s + 5 秒，超出则终止并置 timed_out=True。
+  - 结果分类：远端退出码 124/137 → timed_out；ssh 自身退出码 255 时按 stderr 判定 failure：
+    含 "Host key verification failed" 或 "REMOTE HOST IDENTIFICATION HAS CHANGED" → host_key；
+    含 "Permission denied" → auth；其余 → connect。stderr 最多保留 4096 字节，仅用于判定。
+  - 同一 host_id 的调用串行（每主机一把 asyncio.Lock）。
+
+  测试：
+  - tests/test_executor.py：wrap 的引用与包装；用假的子进程替身验证 ssh 参数数组与 catalog.md 逐项一致、
+    截断、超时、三种 failure 分类。
+  - tests/sshd_fixture.py：可复用的辅助模块，提供异步上下文管理器，启动临时回环 sshd
+    （非 root、127.0.0.1 随机端口、临时主机密钥与客户端密钥、AllowUsers 当前用户、仅公钥认证、
+    PermitTTY no、DisableForwarding yes），返回可用于构造 HostConfig 的参数与 known_hosts 路径。
+    没有 sshd 时：环境变量 OPSLENS_REQUIRE_SSHD=1 则失败，否则跳过。
+  - tests/test_executor_ssh.py：对回环 sshd 真实执行 `uname -srm`；错误主机指纹得到 failure=host_key；
+    错误私钥得到 failure=auth；`sleep 5` 配 timeout_s=1 得到 timed_out；输出超限得到 truncated；
+    连续两次调用复用控制连接（第二次耗时明显更短或控制套接字存在）。
+  只连接 127.0.0.1 上自己启动的 sshd。
+acceptance:
+- wrap(['ss','-H','-lntup'], sudo=True, timeout_s=10) 等于 "env LC_ALL=C timeout -k 2 10 sudo -n ss -H -lntup"
+- 含空格、引号、分号、$() 的参数被正确引用：回环测试中 `printf %s <该参数>` 原样返回且未被 shell 解释
+- ssh 参数数组与 contracts/catalog.md 的 SSH 调用一节逐项一致（测试断言）
+- 回环 sshd 上：成功、host_key、auth、超时、截断五种情形均按契约返回
+- 模块内唯一的本地子进程是 /usr/bin/ssh；无 shell=True
+scope:
+  allow:
+  - opslens/executor.py
+  - tests/test_executor.py
+  - tests/test_executor_ssh.py
+  - tests/sshd_fixture.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: executor
+    run: python3 -m unittest discover -s tests -p "test_executor.py" -v
+    timeout_sec: 300
+  - name: executor-ssh
+    run: OPSLENS_REQUIRE_SSHD=1 python3 -m unittest discover -s tests -p "test_executor_ssh.py" -v
+    timeout_sec: 600
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

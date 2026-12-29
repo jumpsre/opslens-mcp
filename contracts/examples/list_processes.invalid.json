@@ -1,0 +1,29 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_processes",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 1,
+  "data": {
+    "total_count": 187,
+    "processes": [
+      {
+        "pid": 2314,
+        "ppid": 1,
+        "user": "orders",
+        "cpu_pct": 38.2,
+        "mem_pct": 21.4,
+        "rss_kib": 3481200,
+        "elapsed_s": 864000,
+        "comm": "java",
+        "cmdline": "/usr/bin/java -Xms2g -Xmx4g -Dspring.datasource.password=[REDACTED] -jar /opt/orders/orders.jar",
+        "unit": "orders.service",
+        "environ": "DB_PASSWORD=x"
+      }
+    ]
+  },
+  "host_id": "app-01"
+}

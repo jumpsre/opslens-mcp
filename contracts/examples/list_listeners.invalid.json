@@ -1,0 +1,49 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_listeners",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "attribution": "full",
+    "listeners": [
+      {
+        "protocol": "tcp",
+        "family": "ipv4",
+        "address": "0.0.0.0",
+        "port": 0,
+        "scope": "all_interfaces",
+        "pid": 2314,
+        "process": "java",
+        "user": "orders",
+        "unit": "orders.service"
+      },
+      {
+        "protocol": "tcp",
+        "family": "ipv4",
+        "address": "127.0.0.1",
+        "port": 6379,
+        "scope": "loopback",
+        "pid": 1190,
+        "process": "redis-server",
+        "user": "redis",
+        "unit": "redis.service"
+      },
+      {
+        "protocol": "udp",
+        "family": "ipv6",
+        "address": "::",
+        "port": 323,
+        "scope": "all_interfaces",
+        "pid": 801,
+        "process": "chronyd",
+        "user": "chrony",
+        "unit": "chronyd.service"
+      }
+    ]
+  },
+  "host_id": "app-01"
+}

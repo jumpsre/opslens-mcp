@@ -1,0 +1,70 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-010
+title: 工具：资源与磁盘
+owner: codex
+type: api
+skills:
+- api-implementation
+- backend-testing
+risk: low
+depends_on:
+- BE-008
+contracts:
+- contracts/tools.json
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/schemas/tools/get_resource_usage.json
+- contracts/schemas/tools/get_disk_usage.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/11-data-persistence.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/resources.py 中的 get_resource_usage、get_disk_usage。
+
+  工具处理器约定（由 BE-008 建立）：opslens/tools/ 下每个模块导出 HANDLERS = {"工具名": 异步函数}，
+  网关自动发现，不需要修改 opslens/tools/__init__.py 或 gateway.py。处理器通过上下文对象执行目录条目、
+  登记缺口，返回符合 contracts/schemas/tools/<工具>.json 的 data。先阅读 opslens/gateway.py 和 opslens/tools/inventory.py 了解确切接口。
+  测试用注入的假 Transport（按 argv 返回 tests/fixtures 中的样例），并对每个结果调用 contracts/validate.py 的 check_result。
+  每个工具都要测试：contracts/examples/<工具>.args.json 的非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用。
+
+  get_resource_usage：执行 res.loadavg、host.nproc、host.meminfo，并执行两次 res.stat，中间等待约 1 秒
+  （等待函数可注入，测试中不真实等待）；sample_interval_s 为两次采样的实际间隔（保留 2 位小数）。
+  第二次采样失败时各 *_pct 为 None 并记缺口，其余字段照常返回。
+
+  get_disk_usage：执行 disk.df、disk.inodes、disk.mounts，用 parsers.disk.merge_filesystems 合并。
+  disk.inodes 或 disk.mounts 失败时对应字段为 None 并记缺口；disk.df 失败则整个调用失败。
+  `df` 在有失效挂载时可能以非零退出码返回部分输出：有可解析输出就使用，并记 PARSE_FAILED 缺口，detail 说明 df 退出码非零、结果可能不全。
+  按挂载点排序。
+acceptance:
+- 两个工具的结果在三种发行版样例上通过 check_result
+- CPU 百分比由两次采样差值得出；注入的等待函数被调用一次；第二次采样失败时百分比为 None 且 partial=true
+- inode 或挂载信息缺失时对应字段为 None 并有缺口；df 完全失败时返回错误
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/resources.py
+  - tests/test_tools_resources.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-resources
+    run: python3 -m unittest discover -s tests -p "test_tools_resources*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

@@ -1,0 +1,172 @@
+{
+  "contract_version": "0.2.1",
+  "tools": [
+    {
+      "name": "list_hosts",
+      "group": "inventory",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "List the managed hosts you are allowed to inspect, with their labels (environment, system, data centre), sensitivity level and enabled tool groups. Call this first; every other tool needs a host_id from this list. Reads local configuration only and does not contact any host.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,32}=[A-Za-z0-9_.:-]{1,64}$", "description": "Optional filter in key=value form, for example system=orders."}
+        }
+      },
+      "commands": []
+    },
+    {
+      "name": "get_host_facts",
+      "group": "inventory",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Basic facts about one host: hostname, OS release, kernel, architecture, uptime, virtualization type, CPU count, total memory, time-sync status and interface addresses. Use it to confirm a host matches the deployment material before deeper checks.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {"host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"}}
+      },
+      "commands": [
+        "cat /etc/os-release",
+        "uname -srm",
+        "hostname",
+        "cat /proc/uptime",
+        "nproc",
+        "cat /proc/meminfo",
+        "systemd-detect-virt",
+        "timedatectl show -p NTPSynchronized --value",
+        "ip -o addr show"
+      ]
+    },
+    {
+      "name": "get_resource_usage",
+      "group": "resources",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Current CPU and memory utilisation of one host: load averages, CPU busy/user/system/iowait/steal percentages measured over a short sampling interval, memory and swap. This is a point-in-time sample; do not conclude capacity trends from a single call.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {"host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"}}
+      },
+      "commands": ["cat /proc/loadavg", "cat /proc/stat", "cat /proc/meminfo", "nproc"]
+    },
+    {
+      "name": "get_disk_usage",
+      "group": "resources",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Space and inode usage for every real filesystem mounted on one host (pseudo filesystems such as proc, sysfs, tmpfs and overlay are omitted), including filesystem type and whether it is mounted read-only.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {"host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"}}
+      },
+      "commands": ["df -PT -B1", "df -Pi", "cat /proc/mounts"]
+    },
+    {
+      "name": "list_processes",
+      "group": "processes",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Running processes on one host, sorted by CPU or memory, with owner, resource use, run time, owning systemd unit and the command line (secrets redacted; null on restricted hosts). total_count is the number of matching processes before the limit is applied. Use name to filter by a substring of the program name or command line.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {
+          "host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+          "sort": {"enum": ["cpu", "mem"], "description": "Default cpu."},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 30."},
+          "name": {"type": "string", "pattern": "^[A-Za-z0-9_.@:/-]{1,64}$", "description": "Case-insensitive substring filter, applied by OpsLens after collection."}
+        }
+      },
+      "commands": ["ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,comm:32=,args="]
+    },
+    {
+      "name": "list_services",
+      "group": "services",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "systemd services on one host with load/active/sub state and whether they are enabled at boot. scope=running (default) lists active services, failed lists failed ones, all lists every loaded service. Software started outside systemd does not appear here; cross-check with list_processes and list_listeners.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {
+          "host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+          "scope": {"enum": ["running", "failed", "all"], "description": "Default running."}
+        }
+      },
+      "commands": [
+        "systemctl list-units --type=service --all --no-legend --no-pager --plain",
+        "systemctl list-unit-files --type=service --no-legend --no-pager"
+      ]
+    },
+    {
+      "name": "get_service_detail",
+      "group": "services",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Details of one systemd service: state, boot enablement, unit file path, main PID, start command (secrets redacted), run-as user, working directory, restart policy and count, open-file limit, memory and task usage, dependencies. Environment variable values are never returned, only their names.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id", "unit"],
+        "properties": {
+          "host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+          "unit": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_@.:-]{0,119}\\.service$", "description": "Unit name as returned by list_services, for example nginx.service."}
+        }
+      },
+      "commands": [
+        "systemctl show --no-pager -p Id,Description,LoadState,ActiveState,SubState,UnitFileState,FragmentPath,MainPID,ExecStart,User,Group,WorkingDirectory,Restart,NRestarts,ActiveEnterTimestamp,LimitNOFILE,MemoryCurrent,TasksCurrent,Environment,EnvironmentFiles,Requires,After -- {unit}"
+      ]
+    },
+    {
+      "name": "list_listeners",
+      "group": "network",
+      "milestone": "M1",
+      "status": "frozen",
+      "description": "Every listening TCP and UDP socket on one host with bind address, port and, where permitted, the owning process, user and systemd unit. This is the ground truth for checking which ports a deployment really exposes. attribution=full means every socket was matched to a process; partial or none means the read-only account lacks the sudo rule, and unattributed sockets have null process fields. scope tells whether the socket is reachable from other hosts (all_interfaces, specific) or only locally (loopback).",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id"],
+        "properties": {
+          "host_id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+          "protocol": {"enum": ["all", "tcp", "udp"], "description": "Default all."}
+        }
+      },
+      "commands": [
+        "sudo -n ss -H -lntup",
+        "ss -H -lntup",
+        "ps -o pid=,user:32=,unit:64=,comm= -p {pids}"
+      ]
+    },
+
+    {"name": "read_config", "group": "files", "milestone": "M2", "status": "planned", "description": "Read a configuration file inside the host's allowed read_paths, with secrets redacted."},
+    {"name": "list_directory", "group": "files", "milestone": "M2", "status": "planned", "description": "List entries of a directory inside the host's allowed read_paths with size, owner, mode and mtime."},
+    {"name": "get_kernel_params", "group": "files", "milestone": "M2", "status": "planned", "description": "Selected sysctl values and resource limits relevant to service tuning."},
+    {"name": "get_scheduled_tasks", "group": "files", "milestone": "M2", "status": "planned", "description": "System cron entries and systemd timers."},
+    {"name": "read_journal", "group": "logs", "milestone": "M2", "status": "planned", "description": "Journal entries for one unit within a bounded time window and line limit, redacted."},
+    {"name": "read_log", "group": "logs", "milestone": "M2", "status": "planned", "description": "Tail or time-bounded section of a log file inside the host's allowed log_paths, redacted."},
+    {"name": "get_process_detail", "group": "processes", "milestone": "M2", "status": "planned", "description": "One process: start time, limits, open file count, threads, working directory and redacted command line."},
+    {"name": "list_connections", "group": "network", "milestone": "M2", "status": "planned", "description": "Established TCP connections aggregated by remote endpoint and local process."},
+    {"name": "get_network_config", "group": "network", "milestone": "M2", "status": "planned", "description": "Interfaces, routes and DNS resolver configuration."},
+    {"name": "get_io_stats", "group": "resources", "milestone": "M2", "status": "planned", "description": "Per-device I/O throughput and utilisation over a short sample."},
+    {"name": "list_containers", "group": "runtime", "milestone": "M2", "status": "planned", "description": "Containers on the host with image, state, ports and resource limits, redacted."},
+    {"name": "get_runtime_info", "group": "runtime", "milestone": "M2", "status": "planned", "description": "Runtime parameters of Java, Nginx and similar processes derived from command line and configuration."},
+    {"name": "summarize_access_log", "group": "logs", "milestone": "M3", "status": "planned", "description": "Request volume, status code distribution and slow request counts from a web access log; no raw URLs."},
+    {"name": "get_cluster_evidence", "group": "cluster", "milestone": "M3", "status": "planned", "description": "Process and configuration evidence of clustering: keepalived, load balancer upstreams, replication roles."},
+    {"name": "get_accounts", "group": "security", "milestone": "M3", "status": "planned", "description": "Local accounts: UID 0, login shells, locked or empty password status. Never returns password hashes."},
+    {"name": "get_sudo_rules", "group": "security", "milestone": "M3", "status": "planned", "description": "Effective sudo rules on the host."},
+    {"name": "get_sshd_config", "group": "security", "milestone": "M3", "status": "planned", "description": "Effective sshd configuration."},
+    {"name": "get_firewall_rules", "group": "security", "milestone": "M3", "status": "planned", "description": "Summary of active firewall rules."},
+    {"name": "list_privileged_files", "group": "security", "milestone": "M3", "status": "planned", "description": "SUID/SGID and world-writable files in bounded system directories."},
+    {"name": "get_pending_updates", "group": "security", "milestone": "M3", "status": "planned", "description": "Pending security updates from the existing package cache, without refreshing repositories."}
+  ]
+}

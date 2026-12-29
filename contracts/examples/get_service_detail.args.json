@@ -1,0 +1,43 @@
+{
+  "tool": "get_service_detail",
+  "valid": [
+    {
+      "host_id": "app-01",
+      "unit": "orders.service"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "getty@tty1.service"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01; id"
+    },
+    {
+      "host_id": "app-01",
+      "command": "id"
+    },
+    {},
+    {
+      "host_id": "app-01",
+      "unit": "orders"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "--help.service x"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "a.service;reboot"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "../x.service"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "--help.service"
+    }
+  ]
+}

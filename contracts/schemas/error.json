@@ -1,0 +1,19 @@
+{
+  "title": "Failed tool result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["error"],
+  "properties": {
+    "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["INVALID_ARGUMENT", "DENIED", "RATE_LIMITED", "UNAVAILABLE", "TIMEOUT", "PERMISSION_DENIED", "UNSUPPORTED", "REDACTION_FAILED", "AUDIT_UNAVAILABLE", "INTERNAL"]},
+        "message": {"type": "string", "maxLength": 300},
+        "details": {"type": "object"}
+      }
+    }
+  }
+}

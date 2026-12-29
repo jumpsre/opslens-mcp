@@ -1,0 +1,34 @@
+{
+  "title": "config.toml after parsing",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hosts"],
+  "properties": {
+    "opslens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state_dir": {"type": "string", "pattern": "^(/|~/)"},
+        "evidence_retention_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+        "audit_retention_days": {"type": "integer", "minimum": 1, "maximum": 3650}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "calls_per_minute": {"type": "integer", "minimum": 1, "maximum": 6000},
+        "global_concurrency": {"type": "integer", "minimum": 1, "maximum": 50},
+        "connect_timeout_s": {"type": "integer", "minimum": 1, "maximum": 60}
+      }
+    },
+    "defaults": {"$ref": "defs/host_settings.json"},
+    "hosts": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [{"$ref": "defs/host_settings.json"}],
+        "required": ["address"]
+      }
+    }
+  }
+}

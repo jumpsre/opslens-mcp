@@ -1,0 +1,36 @@
+{
+  "tool": "list_processes",
+  "valid": [
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01",
+      "sort": "mem",
+      "limit": 50,
+      "name": "java"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01; id"
+    },
+    {
+      "host_id": "app-01",
+      "command": "id"
+    },
+    {},
+    {
+      "host_id": "app-01",
+      "limit": 5000
+    },
+    {
+      "host_id": "app-01",
+      "name": "java$(id)"
+    },
+    {
+      "host_id": "app-01",
+      "sort": "pid"
+    }
+  ]
+}

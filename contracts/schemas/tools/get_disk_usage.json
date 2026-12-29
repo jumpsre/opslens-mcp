@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["filesystems"],
+  "properties": {
+    "filesystems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mount", "source", "fstype", "size_bytes", "used_bytes", "avail_bytes", "used_pct", "inodes_total", "inodes_used_pct", "read_only"],
+        "properties": {
+          "mount": {"type": "string"},
+          "source": {"type": "string"},
+          "fstype": {"type": "string"},
+          "size_bytes": {"type": "integer", "minimum": 0},
+          "used_bytes": {"type": "integer", "minimum": 0},
+          "avail_bytes": {"type": "integer", "minimum": 0},
+          "used_pct": {"type": "number", "minimum": 0, "maximum": 100},
+          "inodes_total": {"type": ["integer", "null"], "minimum": 0},
+          "inodes_used_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+          "read_only": {"type": ["boolean", "null"]}
+        }
+      }
+    }
+  }
+}

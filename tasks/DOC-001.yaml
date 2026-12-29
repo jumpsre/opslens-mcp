@@ -1,0 +1,49 @@
+# ccx task card. Schema: task-card.schema.json
+id: DOC-001
+title: README 与客户端接入文档
+owner: claude
+type: docs
+risk: low
+depends_on:
+- FE-001
+- FE-002
+- QA-001
+contracts:
+- contracts/tools.json
+context_files:
+- docs/spec/01-overview.md
+- docs/spec/16-build-ci-release.md
+- docs/onboarding.md
+description: |
+  重写 README.md（定位、五个场景、只读如何保证、快速开始、已实现的工具表、当前限制），
+  新增 docs/client-setup.md（安装、写配置、在 Claude Code 等 MCP 客户端中以 stdio 注册 opslens serve、首次核对的示例对话），
+  更新 CHANGELOG.md 的 0.2.0 一节。在 v0.1 文档 docs/01-scope.md 至 docs/10-runbook.md 顶部各加一行"v0.1 设计，已被 docs/spec/ 取代"的提示。
+  tests/test_docs.py：README 与 docs/client-setup.md 中的相对链接都指向存在的文件；README 工具表与 tools.json 的 frozen 工具一致。
+acceptance:
+- README 的工具表与 tools.json 的 frozen 工具一致
+- 文档中的相对链接全部有效
+- v0.1 文档均带有已被取代的提示
+scope:
+  allow:
+  - README.md
+  - CHANGELOG.md
+  - docs/client-setup.md
+  - docs/0*.md
+  - docs/10-runbook.md
+  - tests/test_docs.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: docs
+    run: python3 -m unittest discover -s tests -p "test_docs*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

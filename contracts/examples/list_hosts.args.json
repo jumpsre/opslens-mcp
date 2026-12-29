@@ -1,0 +1,17 @@
+{
+  "tool": "list_hosts",
+  "valid": [
+    {},
+    {
+      "label": "system=orders"
+    }
+  ],
+  "invalid": [
+    {
+      "label": "system"
+    },
+    {
+      "host": "x"
+    }
+  ]
+}

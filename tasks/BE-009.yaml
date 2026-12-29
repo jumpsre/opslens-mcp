@@ -1,0 +1,95 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-009
+title: 工具：进程、服务、监听端口
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-007
+- BE-008
+contracts:
+- contracts/tools.json
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/schemas/tools/list_processes.json
+- contracts/schemas/tools/list_services.json
+- contracts/schemas/tools/get_service_detail.json
+- contracts/schemas/tools/list_listeners.json
+- contracts/examples/list_listeners.partial.valid.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/11-data-persistence.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/processes.py、services.py、network.py 中的 list_processes、list_services、get_service_detail、list_listeners。
+
+  工具处理器约定（由 BE-008 建立）：opslens/tools/ 下每个模块导出 HANDLERS = {"工具名": 异步函数}，
+  网关自动发现，不需要修改 opslens/tools/__init__.py 或 gateway.py。处理器通过上下文对象执行目录条目、
+  登记缺口，返回符合 contracts/schemas/tools/<工具>.json 的 data。先阅读 opslens/gateway.py 和 opslens/tools/inventory.py 了解确切接口。
+  测试用注入的假 Transport（按 argv 返回 tests/fixtures 中的样例），并对每个结果调用 contracts/validate.py 的 check_result。
+  每个工具都要测试：contracts/examples/<工具>.args.json 的非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用。
+
+  list_processes：执行 proc.list；因不支持 unit 列而失败时退到 proc.list_nounit（unit 为 None，记 UNSUPPORTED）。
+  name 过滤（不区分大小写，匹配 comm 或 cmdline 原文的子串）在脱敏之前进行，但返回的 cmdline 必须是脱敏后的并截断到 2048 字符。
+  按 sort 排序（cpu 或 mem，降序，pid 升序作次序），取 limit 条（默认 30）；total_count 为过滤后、截取前的数量；
+  被 limit 截取不算缺口。restricted 主机 cmdline 为 None 并记 WITHHELD_BY_POLICY，且 name 过滤只匹配 comm。
+
+  list_services：执行 svc.units 与 svc.unit_files 并合并。scope=running 取 active_state=active，failed 取 failed，all 取全部。
+  超过 1000 条时截断并记 TRUNCATED。svc.unit_files 失败时 unit_file_state 为 None 并记缺口。
+
+  get_service_detail：执行 svc.show。单元不存在（UnitNotFound）时返回错误 UNSUPPORTED，message 为固定短句 "unit not found"。
+  exec_start 经 redact_cmdline 并截断到 2048；restricted 主机 exec_start 为 None、environment_keys 为空并记 WITHHELD_BY_POLICY。
+  环境变量的值不得出现在返回值、证据、审计或异常消息中。
+
+  list_listeners：主机 sudo=True 时先执行 net.listen_sudo；权限被拒或主机 sudo=False 时执行 net.listen。
+  解析后收集已知 pid，执行 net.pids 补全 user 与 unit（pid 超过 500 个时分批）。
+  protocol 参数在解析后过滤。attribution：全部套接字有 pid 为 full，全部没有为 none，否则 partial；
+  非 full 时记 PERMISSION_DENIED 缺口（field 为 "listeners[].pid"，detail 见 contracts/examples/list_listeners.partial.valid.json）。
+  没有任何监听时返回空列表、attribution 为 full。按 (protocol, port, address) 排序。
+acceptance:
+- 四个工具的结果在三种发行版样例上通过 check_result
+- list_processes：含合成密钥的命令行在返回值与证据库中均不出现原值，redactions 大于 0；restricted 主机 cmdline 为 None
+- get_service_detail：样例中的环境变量值在返回值、证据、审计三处均不出现；单元不存在返回 UNSUPPORTED
+- list_listeners：sudo 成功 → full；sudo 被拒后退到普通命令 → partial 或 none 且 gaps 含 PERMISSION_DENIED；主机 sudo=False 时不发出任何 sudo 命令
+- 每个工具的非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/processes.py
+  - opslens/tools/services.py
+  - opslens/tools/network.py
+  - tests/test_tools_processes.py
+  - tests/test_tools_services.py
+  - tests/test_tools_network.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-processes
+    run: python3 -m unittest discover -s tests -p "test_tools_processes*.py" -v
+    timeout_sec: 300
+  - name: tools-services
+    run: python3 -m unittest discover -s tests -p "test_tools_services*.py" -v
+    timeout_sec: 300
+  - name: tools-network
+    run: python3 -m unittest discover -s tests -p "test_tools_network*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

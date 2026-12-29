@@ -1,0 +1,33 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_hosts",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "hosts": [
+      {
+        "host_id": "app-01",
+        "address": "192.0.2.11",
+        "labels": {
+          "env": "prod",
+          "system": "orders",
+          "dc": "center-a"
+        },
+        "sensitivity": "standard",
+        "tool_groups": [
+          "inventory",
+          "resources",
+          "processes",
+          "services",
+          "network"
+        ],
+        "sudo": true,
+        "identity_file": "/home/ops/.ssh/id"
+      }
+    ]
+  }
+}

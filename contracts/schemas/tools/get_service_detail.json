@@ -17,7 +17,7 @@
     "working_directory": {"type": ["string", "null"]},
     "restart": {"type": ["string", "null"]},
     "restart_count": {"type": ["integer", "null"], "minimum": 0},
-    "active_since": {"type": ["string", "null"]},
+    "active_since": {"type": ["string", "null"], "description": "RFC 3339 UTC ending in Z when the host reports UTC or a numeric offset; otherwise the host-local time without zone (YYYY-MM-DDTHH:MM:SS), because zone abbreviations such as CST are ambiguous."},
     "limit_nofile": {"type": ["integer", "null"], "minimum": 0},
     "memory_current_bytes": {"type": ["integer", "null"], "minimum": 0},
     "tasks_current": {"type": ["integer", "null"], "minimum": 0},

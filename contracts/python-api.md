@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.2.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.2.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -83,7 +83,10 @@ def redact_cmdline(text: str) -> tuple[str, int]
 - 被遮盖的值统一替换为字面量 `[REDACTED]`，保留键名与周围结构。
 - 不输出原值的哈希、长度或任何可逆信息。
 - 出现异常时向上抛出，由网关转为 `REDACTION_FAILED`。
-- M1 必须覆盖的命令行形态：`--password=x`、`--password x`、`-pSECRET`（mysql 风格）、`-Dkey.password=x`、`KEY_SECRET=x`、`TOKEN=x`、URL 中的 `user:pass@`。键名匹配不区分大小写，包含 `pass`、`pwd`、`secret`、`token`、`credential`、`apikey`、`api_key`、`access_key`、`private_key` 任一子串即视为敏感。
+- M1 必须覆盖的命令行形态（`<v>` 表示值）：`--password=<v>`、`--password <v>`、`-Dkey.password=<v>`、`KEY_SECRET=<v>`、`TOKEN=<v>`、URL 中的 `user:<v>@`、单连字符长选项（`-encrypt=<v>`、`-token <v>`）。
+- 键名判定：先规范化（转小写，去掉 `-`、`_`、`.`），再做子串匹配：`pass`、`pwd`、`secret`、`token`、`credential`、`apikey`、`accesskey`、`privatekey`、`encrypt`、`cookie`、`session`、`signature`，以及 `auth`（键名含 `author` 时不算）。
+- 按程序启用的短选项（程序名取路径的 basename，可出现在命令行任意位置）：`mysql`、`mysqldump`、`mysqladmin`、`mariadb`、`mariadb-dump` 的 `-pVALUE`（仅紧贴形式）；`redis-cli` 的 `-a`；`sshpass` 的 `-p`；`mongo`、`mongosh`、`mongodump`、`mongorestore`、`mongoexport`、`mongoimport` 的 `-p`；`curl` 的 `-u` 与 `--user`（`user:pass` 只遮盖冒号之后）。
+- 脱敏基于模式，宁可多遮不可漏遮；空格分隔的配置键、XML、YAML 多行值属于 M2 的文本脱敏范围。
 
 ## `opslens.toolspec`
 ```python

@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.2.1",
+  "contract_version": "0.2.2",
   "tools": [
     {
       "name": "list_hosts",
@@ -85,7 +85,7 @@
           "name": {"type": "string", "pattern": "^[A-Za-z0-9_.@:/-]{1,64}$", "description": "Case-insensitive substring filter, applied by OpsLens after collection."}
         }
       },
-      "commands": ["ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,comm:32=,args="]
+      "commands": ["ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,args=", "ps -eo pid=,comm="]
     },
     {
       "name": "list_services",

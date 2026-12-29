@@ -4,7 +4,8 @@
 Implements the JSON Schema subset the contracts are restricted to:
 $ref (relative file), type, enum, const, required, properties,
 additionalProperties, items, minItems, maxItems, minimum, maximum,
-minLength, maxLength, pattern (re.search), anyOf.
+minLength, maxLength, pattern (ECMA semantics: a trailing '$' does not match
+before a final newline), anyOf.
 
     python3 contracts/validate.py            # check manifest, examples, config
 
@@ -23,6 +24,13 @@ TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": 
 
 def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def search(pattern, value):
+    """re.search with ECMA 262 anchors: '$' matches only at the very end."""
+    if pattern.endswith("$") and not pattern.endswith("\\$"):
+        pattern = pattern[:-1] + "\\Z"
+    return re.search(pattern, value)
 
 
 def is_type(value, name):
@@ -53,7 +61,7 @@ def validate(value, schema, base=SCHEMAS, path="$"):
     if isinstance(value, str):
         if len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", len(value)):
             errors.append(f"{path}: length out of range")
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        if "pattern" in schema and not search(schema["pattern"], value):
             errors.append(f"{path}: does not match pattern")
     if type(value) in (int, float):
         if value < schema.get("minimum", value) or value > schema.get("maximum", value):

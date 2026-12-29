@@ -31,6 +31,13 @@
     {
       "host_id": "app-01",
       "sort": "pid"
+    },
+    {
+      "host_id": "app-01\n"
+    },
+    {
+      "host_id": "app-01",
+      "name": "java\n"
     }
   ]
 }

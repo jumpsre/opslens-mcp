@@ -1,0 +1,59 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-031
+title: check-host：M2 的 sudo 规则与日志读取组
+owner: codex
+type: security
+skills:
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-020
+contracts:
+- contracts/catalog.md
+- contracts/python-api.md
+context_files:
+- docs/spec/12-security.md
+- docs/onboarding.md
+description: |
+  更新 opslens/checkhost.py 以适配契约 0.3.0：
+  - sudo-rules：批准的命令集合改为由 opslens.catalog.ENTRIES 中全部 sudo 条目生成，路径集合按 contracts/catalog.md "sudoers 模板内容"的规则
+    （ss：/sbin、/bin、/usr/sbin、/usr/bin；find：/bin、/usr/bin；docker：/bin、/usr/bin、/usr/local/bin）。集合之外的命令仍判 FAIL。
+    `sudo -l` 输出中规则可分多行、每行一条 `(root) NOPASSWD: ...`，现有解析已支持，补充多规则的测试。
+  - 每条 sudo 命令各自一项可用性检查（替换现有的 sudo-ss）：sudo-listeners（net.listen_sudo）、sudo-connections（net.conn_sudo）、
+    sudo-crontabs（cron.users_sudo）、sudo-docker（ctr.docker_sudo）。被拒为 WARN 并说明哪个工具会降级；docker 未安装（127）为 PASS 并注明未安装。
+    主机 sudo=false 时不执行这些检查。
+  - 新增 log-groups 检查：从 check.groups 的输出判断是否在 systemd-journal 组（没有则 WARN：read_journal 不可用）以及是否在 adm 组
+    （没有则 WARN：/var/log 下多数文件可能读不到；RHEL 系没有 adm 组，属正常）。这两个组不属于高权限组。
+  - 只使用 catalog 中登记的条目；输出中不出现目标机原始输出。CLI 的退出码规则不变（有 FAIL 为 1）。
+acceptance:
+- 四条 sudo 命令全部在批准集合内；集合外命令（如 /usr/bin/docker inspect x、/usr/bin/find / -name x）判 FAIL
+- 每条 sudo 命令的可用、被拒两种情形有测试；sudo=false 时不发出 sudo 命令（断言 argv）
+- log-groups 的三种情形（都在、缺 journal、缺 adm）
+- 既有 check-host 与 CLI 测试通过
+scope:
+  allow:
+  - opslens/checkhost.py
+  - tests/test_checkhost.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: checkhost
+    run: python3 -m unittest discover -s tests -p "test_checkhost*.py" -v
+    timeout_sec: 300
+  - name: cli
+    run: python3 -m unittest discover -s tests -p "test_cli*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

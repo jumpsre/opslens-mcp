@@ -1,0 +1,78 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-020
+title: 命令目录与工具规格同步契约 0.3.0
+owner: codex
+type: security
+skills:
+- security-check
+- backend-development
+- backend-testing
+risk: medium
+depends_on: []
+contracts:
+- contracts/catalog.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/validate.py
+context_files:
+- docs/spec/09-api-contracts.md
+description: |
+  把 opslens/catalog/ 与 opslens/toolspec.py 同步到契约 0.3.0（目前 tests/test_catalog.py、tests/test_toolspec.py 因契约已更新而失败，
+  同步后应通过）。
+
+  catalog：
+  - ENTRIES 增加 contracts/catalog.md "M2 命令表"的全部条目（id、命令文本、是否 sudo 与文档逐字一致）。
+    注意 dir.list 的 -printf 参数是字面的反斜杠序列（%y\t%s...\n，由 find 解释），不是真正的制表符和换行。
+  - 占位符可嵌在参数内部（/proc/{pid}/limits、--since=-{minutes}min），一个参数至多一个；模板自检相应调整
+    （凡出现 {名称} 的参数其名称必须在 params 声明，反之亦然）。render 仍返回参数数组。
+  - 新占位符校验（规则见 catalog.md "占位符校验"）：path（与 tools.json 中 read_config 的 path 模式相同，完整匹配）、
+    cron_file、priority（四个枚举值）、minutes（int，1..10080，拒绝 bool 与字符串）、pid（int，1..4194304，拒绝 bool）。
+  - 现有的 M1 与 check.* 条目和行为不变。tests/test_catalog.py 中解析文档表格的逻辑需要覆盖三张命令表（M1、M2、接入检查）。
+
+  toolspec：
+  - TOOL_SPECS 增加 11 个 M2 工具，与 contracts/tools.json 中 status=frozen 的条目在 name、group、description、input_schema 上完全相等。
+  - validate_arguments 需要支持新出现的模式特性：带前瞻的 path 正则、integer 的上下界、可选参数。保持 ECMA 语义
+    （结尾换行必须被拒）。与 contracts/validate.py 的 check_arguments 对 contracts/examples/*.args.json 全部用例结论一致。
+
+  注入测试：path 为 "/etc/../etc/shadow"、"/etc/x;id"、"/etc/$(id)"、"-maxdepth"、"/etc/a b"、含换行；pid 为 0、-1、True、"1"；
+  minutes 为 0、10081、"60"；priority 为 "0"、"emerg; id"；cron_file 为 "/etc/cron.d/../shadow"、"/etc/crontab"。
+acceptance:
+- ENTRIES 与 catalog.md 三张命令表完全一致，多一条或少一条测试即失败
+- TOOL_SPECS 与 tools.json 的 19 个 frozen 工具完全一致
+- contracts/examples/*.args.json 全部合法与非法用例判定正确
+- 嵌入式占位符渲染正确且全部注入用例抛 ValueError
+- M1 的既有测试不受影响
+scope:
+  allow:
+  - opslens/catalog/**
+  - opslens/toolspec.py
+  - tests/test_catalog.py
+  - tests/test_toolspec.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: contracts
+    run: python3 contracts/validate.py
+    timeout_sec: 60
+  - name: catalog
+    run: python3 -m unittest discover -s tests -p "test_catalog*.py" -v
+    timeout_sec: 300
+  - name: toolspec
+    run: python3 -m unittest discover -s tests -p "test_toolspec*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

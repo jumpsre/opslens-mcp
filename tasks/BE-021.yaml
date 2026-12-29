@@ -1,0 +1,73 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-021
+title: 路径策略、文本解码与配置校验
+owner: codex
+type: security
+skills:
+- security-check
+- backend-testing
+risk: medium
+depends_on: []
+contracts:
+- contracts/catalog.md
+- contracts/python-api.md
+- contracts/errors.md
+context_files:
+- docs/spec/12-security.md
+- docs/spec/09-api-contracts.md
+description: |
+  实现 contracts/python-api.md "0.3.0 新增"中的 `opslens.pathpolicy` 与 `opslens.textio`，并按同一文件更新 `opslens.config`。
+
+  pathpolicy（纯函数，无 I/O；规则逐条见 contracts/catalog.md "路径策略"的允许范围与拒绝清单两张表）：
+  - normalize、is_secret_path、is_listable、check(host, tool, path)。
+  - "在前缀内"指路径等于前缀或以"前缀 + /"开头：/etc/nginx 不放行 /etc/nginx-old。
+  - 拒绝清单对文件名不区分大小写；"任一路径段等于"检查全部路径段；路径前缀规则同样按段匹配（/process 不算 /proc）。
+  - read_config、read_log 的 check 在 is_secret_path 为真时拒绝；list_directory 的 check 只在 is_listable 为假时拒绝。
+  - 主机未配置对应前缀时一律拒绝。含 "." 或 ".." 段、非绝对路径、含 NUL 的输入一律拒绝（防御性，不依赖上游校验）。
+
+  textio：decode（UTF-8 优先，失败再试 GB18030；含 NUL 或都失败抛 BinaryData）、tail_lines、select_lines，语义见契约。
+
+  config：labels 的键须匹配 ^[A-Za-z0-9_.-]{1,32}$；read_paths、log_paths 每项须为不含 ".." 段的绝对路径并做词法规范化。
+
+  测试要点：前缀边界（/etc/nginx 与 /etc/nginx-old、/etc/nginx/）；拒绝清单每一类至少一正一反
+  （如 server.key 拒绝、server.crt 放行；.SSH 大小写；/opt/app/secrets/x 拒绝、/opt/app/secretary 放行但 mysecretfile 因 *secret* 拒绝）；
+  list_directory 可列出含密钥文件的目录但不能列 .ssh 目录；GB18030 中文文本解码；select_lines 的截断与顺序。
+acceptance:
+- catalog.md 路径策略两张表中的每条规则都有测试覆盖（正例与反例）
+- 前缀匹配按路径段而非字符串前缀
+- decode 对 UTF-8、GB18030、含 NUL、无法解码四种输入行为正确
+- config 对非法 labels 键与含 '..' 的 read_paths 抛 ConfigError 且消息含字段名
+- 现有 test_config 用例仍通过
+scope:
+  allow:
+  - opslens/pathpolicy.py
+  - opslens/textio.py
+  - opslens/config.py
+  - tests/test_pathpolicy.py
+  - tests/test_textio.py
+  - tests/test_config.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: pathpolicy
+    run: python3 -m unittest discover -s tests -p "test_pathpolicy*.py" -v
+    timeout_sec: 300
+  - name: textio
+    run: python3 -m unittest discover -s tests -p "test_textio*.py" -v
+    timeout_sec: 300
+  - name: config
+    run: python3 -m unittest discover -s tests -p "test_config*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

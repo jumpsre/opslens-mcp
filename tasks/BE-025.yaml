@@ -1,0 +1,89 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-025
+title: 解析器：进程详情、内核参数、磁盘 I/O
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on:
+- BE-019
+contracts:
+- contracts/catalog.md
+- contracts/schemas/tools/get_process_detail.json
+- contracts/schemas/tools/get_kernel_params.json
+- contracts/schemas/tools/get_io_stats.json
+context_files: []
+description: |
+  实现 opslens/parsers/procdetail.py、kernel.py、iostats.py，解析 M2 命令表中 proc.detail、proc.status、proc.limits、proc.fds、
+  kern.sysctl、kern.thp、kern.file_nr、io.diskstats 的输出。
+
+  通用要求（与 M1 的解析器一致）：
+  - 纯函数：输入命令 stdout 文本，输出普通 dict/list，字段名与对应 contracts/schemas/tools/*.json 一致。不做 I/O。
+  - 无法解析时只抛包级的 opslens.parsers.ParseError（from . import ParseError）；对空串、截断行、多余列等畸形输入不得抛其他异常。
+  - 列表类解析对个别畸形行采取"跳过并计数"而不是整体失败：返回 (结果, 跳过行数)，一行都解析不出且输入非空时才抛 ParseError。
+    M1 的教训：真实主机上总有个别行不符合预期，整体失败会让工具完全不可用。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 centos7、rocky8（或 rhel9）、ubuntu2204 三种格式；
+    主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）。格式差异要真实。
+  - 测试用 contracts/validate.py 的 validate 对解析结果做模式校验。
+
+  procdetail.py：
+  - parse_detail：proc.detail 的单行（前 10 个字段不含空白，按空白分词；其余为 args，保留内部空格）→ pid、ppid、user、cpu_pct、mem_pct、
+    rss_kib、vsz_kib、elapsed_s、threads（nlwp）、unit（"-" 为 None）、cmdline。不要按固定列宽切片（M1 的教训）。输入为空抛 ProcessNotFound(ParseError)。
+  - parse_status：/proc/<pid>/status → {state（如 "S (sleeping)"）、swap_kib（VmSwap，内核线程没有该行时为 None）、threads}。
+  - parse_limits：/proc/<pid>/limits 表格 → {open_files, processes, core_file_size, stack_size, locked_memory, address_space: {soft, hard}}，
+    值为整数或字符串 "unlimited"。行名含空格（"Max open files"），列以两个以上空格分隔；末列单位可能缺失。
+  - count_fds：`ls` 输出的行数。
+  kernel.py：
+  - parse_sysctl：`key = value` 行 → dict；契约命令中列出的 31 个键里没有出现的为 None（键名列表作为模块常量，与 catalog.md 的命令一致）。
+    kernel.sem、ip_local_port_range 的值含制表符或多个空格，规范化为单个空格分隔。
+  - parse_thp："always [madvise] never" → "madvise"；无方括号抛 ParseError。
+  - parse_file_nr：三列 → {allocated, max}。
+  iostats.py：
+  - parse_diskstats：/proc/diskstats → {设备名: 计数器}。兼容 14、18、20 列三种内核格式（只用前 14 列）。
+  - rates(before, after, interval_s)：只报告整盘与 device-mapper（sd*、vd*、xvd*、nvme*n*、dm-*、md*），剔除分区（sda1、nvme0n1p1）、loop、ram、sr；
+    计算 reads_per_s、writes_per_s、read_kib_per_s、write_kib_per_s（扇区为 512 字节）、await_ms（无 I/O 时为 None）、util_pct（上限 100，保留 1 位小数）。
+    计数器回绕或设备只出现在一次采样中的，跳过该设备。
+acceptance:
+- 三种发行版样例的解析结果通过对应契约模式
+- limits：unlimited、缺单位列、行名含空格均正确
+- sysctl：缺失的键为 None，多值键规范化
+- diskstats：三种列数；分区与 loop 设备被剔除；nvme 整盘与分区区分正确；无 I/O 时 await 为 None
+- 畸形输入只抛包级 ParseError
+scope:
+  allow:
+  - opslens/parsers/procdetail.py
+  - opslens/parsers/kernel.py
+  - opslens/parsers/iostats.py
+  - tests/test_parsers_procdetail.py
+  - tests/test_parsers_kernel.py
+  - tests/test_parsers_iostats.py
+  - tests/fixtures/procdetail/**
+  - tests/fixtures/kernel/**
+  - tests/fixtures/iostats/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-procdetail
+    run: python3 -m unittest discover -s tests -p "test_parsers_procdetail*.py" -v
+    timeout_sec: 300
+  - name: parsers-kernel
+    run: python3 -m unittest discover -s tests -p "test_parsers_kernel*.py" -v
+    timeout_sec: 300
+  - name: parsers-iostats
+    run: python3 -m unittest discover -s tests -p "test_parsers_iostats*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

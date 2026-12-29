@@ -68,14 +68,15 @@ _ENTRIES = (
     Entry("disk.mounts", ("cat", "/proc/mounts"), False),
     Entry(
         "proc.list",
-        ("ps", "-eo", "pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,comm:32=,args="),
+        ("ps", "-eo", "pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,args="),
         False,
     ),
     Entry(
         "proc.list_nounit",
-        ("ps", "-eo", "pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,comm:32=,args="),
+        ("ps", "-eo", "pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,args="),
         False,
     ),
+    Entry("proc.comm", ("ps", "-eo", "pid=,comm="), False),
     Entry(
         "svc.units",
         ("systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain"),

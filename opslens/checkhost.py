@@ -1,0 +1,145 @@
+"""Read-only onboarding checks. Remote text never becomes a check detail."""
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from opslens import catalog
+from opslens.config import Config, ConfigError
+from opslens.executor import ExecResult, Transport, ssh_transport
+
+_PRIVILEGED = set(b"root wheel sudo admin docker disk lxd shadow".split())
+_SS = " ".join(catalog.render("net.listen_sudo")).encode()
+_ALLOWED = {directory + b"/" + _SS for directory in (b"/usr/sbin", b"/usr/bin", b"/sbin", b"/bin")}
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: Literal["PASS", "FAIL", "WARN"]
+    detail: str
+
+
+def _error(result: ExecResult) -> str | None:
+    if result.failure in ("connect", "auth", "host_key"):
+        return result.failure
+    if result.timed_out:
+        return "Command timed out"
+    if result.truncated:
+        return "Incomplete output"
+    if result.failure or result.exit_code != 0:
+        return "Command failed"
+    return None
+
+
+def _home(result: ExecResult, user: str) -> str | None:
+    lines = result.stdout.splitlines()
+    if _error(result) or len(lines) != 1:
+        return None
+    fields = lines[0].split(b":")
+    if len(fields) != 7 or fields[0] != user.encode() or not fields[6].startswith(b"/"):
+        return None
+    try:
+        home = fields[5].decode("ascii")
+        catalog.render("check.home", home=home)
+    except ValueError:
+        return None
+    return home
+
+
+def _groups(result: ExecResult) -> Check:
+    groups = result.stdout.split()
+    if (error := _error(result)) or not groups:
+        return Check("groups", "FAIL", error or "Cannot determine groups")
+    if _PRIVILEGED.intersection(groups):
+        return Check("groups", "FAIL", "Privileged group membership")
+    return Check("groups", "PASS", "No privileged groups")
+
+
+def _permissions(result: ExecResult) -> Check:
+    mode = re.fullmatch(rb"([0-7]{1,4}):[^:\r\n]+:[^:\r\n]+", result.stdout.strip())
+    if (error := _error(result)) or not mode:
+        return Check("home", "FAIL", error or "Cannot determine permissions")
+    if int(mode[1], 8) & 0o022:
+        return Check("home", "FAIL", "Group or others can write home directory")
+    return Check("home", "PASS", "Home directory permissions safe")
+
+
+def _denied(result: ExecResult) -> bool:
+    return (result.exit_code == 1 and not (result.truncated or result.timed_out or result.failure)
+            and any(msg in result.stderr.lower() for msg in (b"a password is required", b"not allowed")))
+
+
+def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
+    missing = Check("sudo-rules", "WARN" if enabled else "PASS", "Sudo not configured")
+    unsafe = Check("sudo-rules", "FAIL", "Sudo rule outside approved catalog")
+    listing = result.stdout.strip()
+    if result.truncated or result.timed_out or result.failure:
+        return Check("sudo-rules", "FAIL", "Incomplete sudo listing")
+    if re.fullmatch(rb"User \S+ is not allowed to run sudo on \S+", listing):
+        return missing
+    if not listing and (_denied(result) or result.exit_code in (0, 127)
+                        or (result.exit_code == 1 and not result.stderr.strip())):
+        return missing
+    if error := _error(result):
+        return Check("sudo-rules", "FAIL", error)
+
+    # Ignore Defaults only before the standard C-locale command heading.
+    heading = re.search(rb"(?m)^User \S+ may run the following commands on \S+:$", listing)
+    if heading:
+        prefix = listing[:heading.start()].strip()
+        if prefix and (not prefix.startswith(b"Matching Defaults entries for ")
+                       or re.search(rb"(?m)^[ \t]*\(|\bNOPASSWD\b", prefix)):
+            return unsafe
+        listing = listing[heading.end():].strip()
+    if not listing:
+        return missing
+    # A command list can wrap onto indented continuation lines.
+    rules = re.split(rb"\n[ \t]*(?=\()", listing)
+    for rule in rules:
+        header, _, commands = rule.partition(b":")
+        if not re.fullmatch(rb"\(root\)\s+NOPASSWD", header) or not commands[:1].isspace():
+            return unsafe
+        for command in commands.split(b","):
+            if b" ".join(command.split()) not in _ALLOWED:
+                return unsafe
+    return Check("sudo-rules", "PASS", "Only approved sudo commands")
+
+
+async def check_host(config: Config, host_id: str, transport: Transport = ssh_transport) -> list[Check]:
+    host = config.hosts.get(host_id)
+    if host is None:
+        raise ConfigError("Unknown host_id")
+
+    async def run(key: str, **params: str) -> ExecResult:
+        entry = catalog.ENTRIES[key]
+        argv = catalog.render(key, **params)
+        try:
+            return await transport(host, argv, sudo=entry.sudo, timeout_s=entry.timeout_s,
+                                   max_bytes=entry.max_bytes, config=config)
+        except OSError:
+            return ExecResult(None, b"", b"", False, False, "connect")
+
+    if error := _error(await run("host.uname")):
+        return [Check("connect", "FAIL", error)]
+    checks = [Check("connect", "PASS", "Connected and host key verified")]
+    home = _home(await run("check.passwd", user=host.user), host.user)
+    if home:
+        checks.append(Check("account", "PASS", "Home and login shell identified"))
+    else:
+        checks.append(Check("account", "FAIL", "Invalid or unavailable account record"))
+    checks.append(_groups(await run("check.groups")))
+    if home:
+        checks.append(_permissions(await run("check.home", home=home)))
+    else:
+        checks.append(Check("home", "FAIL", "Home directory unavailable"))
+    checks.append(_sudo_rules(await run("check.sudo_list"), host.sudo))
+    if host.sudo:
+        result = await run("net.listen_sudo")
+        if _denied(result):
+            checks.append(Check("sudo-ss", "WARN", "Sudo denied, list_listeners will use reduced access"))
+        elif error := _error(result):
+            checks.append(Check("sudo-ss", "FAIL", error))
+        else:
+            checks.append(Check("sudo-ss", "PASS", "Privileged listener query available"))
+    return checks

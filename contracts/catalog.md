@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.3.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.3.1。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -68,8 +68,8 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 |---|---|---|---|---|
 | `file.realpath` | `realpath -e -- {path}` | 普通 | `read_config`、`read_log`、`list_directory` | 解析符号链接；这里的 `{path}` 是模型给出、已过词法策略检查的路径 |
 | `file.stat` | `stat -c %F:%s:%a:%U:%G:%Y -- {path}` | 普通 | 同上 | 类型、大小、权限、属主、修改时间 |
-| `file.head` | `head -c 262144 -- {path}` | 普通 | `read_config` | 最多 256 KiB |
-| `file.tail` | `tail -c 1048576 -- {path}` | 普通 | `read_log` | 最后 1 MiB；丢弃首个不完整的行 |
+| `file.head` | `head -c 262144 -- {path}` | 普通 | `read_config` | 最多 256 KiB；文件更大时在解码前按字节丢弃末尾不完整的行 |
+| `file.tail` | `tail -c 1048576 -- {path}` | 普通 | `read_log` | 最后 1 MiB；文件更大时在解码前按字节丢弃首个不完整的行 |
 | `dir.list` | `find {path} -mindepth 1 -maxdepth 1 -printf %y\t%s\t%m\t%u\t%g\t%T@\t%f\t%l\n` | 普通 | `list_directory` | 制表符分隔；文件名含制表符或换行的条目跳过并记缺口 |
 | `kern.sysctl` | `sysctl vm.swappiness vm.max_map_count vm.overcommit_memory vm.dirty_ratio vm.dirty_background_ratio vm.nr_hugepages fs.file-max fs.nr_open fs.aio-max-nr fs.inotify.max_user_watches fs.inotify.max_user_instances kernel.pid_max kernel.threads-max kernel.shmmax kernel.shmall kernel.sem kernel.core_pattern kernel.randomize_va_space net.core.somaxconn net.core.netdev_max_backlog net.core.rmem_max net.core.wmem_max net.ipv4.tcp_max_syn_backlog net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse net.ipv4.tcp_fin_timeout net.ipv4.tcp_keepalive_time net.ipv4.tcp_syncookies net.ipv4.tcp_max_tw_buckets net.ipv4.ip_forward net.netfilter.nf_conntrack_max` | 普通 | `get_kernel_params` | 个别键不存在时退出码非零但其余照常输出；不存在的键为 `null`，不记缺口 |
 | `kern.thp` | `cat /sys/kernel/mm/transparent_hugepage/enabled` | 普通 | `get_kernel_params` | 取方括号内的当前值 |
@@ -144,7 +144,8 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | 路径前缀 | `/proc`、`/sys`、`/dev`、`/run/secrets` |
 | 任一路径段等于 | `.ssh`、`.gnupg`、`.aws`、`.kube`、`.docker`、`secrets` |
 | 文件名等于 | `shadow`、`shadow-`、`gshadow`、`gshadow-`、`master.passwd`、`.pgpass`、`.netrc`、`.my.cnf`、`.htpasswd`、`htpasswd`、`.git-credentials`、`.dockercfg`、`credentials`、`credentials.json`、`kubeconfig`、`admin.conf`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519` |
-| 文件名匹配 | `*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.kdbx`、`*.ppk`、`*.keytab`、`*.gpg`、`*_rsa`、`*_ed25519`、`*secret*` |
+| 文件名的扩展名 | 文件名按 `.` 拆分后，除第一段外任一段等于 `pem`、`key`、`p12`、`pfx`、`jks`、`keystore`、`kdbx`、`ppk`、`keytab`、`gpg`。因此 `server.key`、`server.key.bak`、`ca.pem.old` 都拒绝，`keyboard.conf` 放行 |
+| 文件名匹配 | `*_rsa`、`*_ed25519`、`*secret*` |
 
 拒绝清单只限制读取内容：`list_directory` 仍会列出这些文件的名称和元数据，但目录本身命中"路径前缀"或"路径段"规则时不可列出。
 
@@ -157,7 +158,7 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 5. `file.stat` 作用于解析后的路径：`read_config`、`read_log` 要求普通文件，否则 `UNSUPPORTED`（`not_regular_file`）；`list_directory` 要求目录，否则 `UNSUPPORTED`（`not_directory`）。
 6. 主机为 `restricted` 时到此为止：返回元数据，内容为 `null` 并记 `WITHHELD_BY_POLICY`（`read_log` 没有可返回的元数据之外的内容，直接 `DENIED`）。
 7. 用 `file.head`、`file.tail` 或 `dir.list` 读取**解析后的路径**。
-8. 数据含 NUL 字节，或按 UTF-8、GB18030 都无法解码 → `UNSUPPORTED`（`binary_file`）。
+8. 在**字节层面**去掉不完整的行，然后解码。`head -c`、`tail -c` 按字节截取，切点可能落在多字节字符中间：`file.tail` 的输出在文件大于 1 MiB 时丢弃第一个换行符之前的字节；`file.head` 的输出在文件大于 256 KiB 时丢弃最后一个换行符之后的字节。之后数据含 NUL 字节，或按 UTF-8、GB18030 都无法解码 → `UNSUPPORTED`（`binary_file`）。UTF-8 的 BOM 去掉。
 9. 文本经 `redact_text` 脱敏后返回；脱敏异常 → `REDACTION_FAILED`。
 
 已知残余风险：第 4 步与第 7 步之间存在时间差，能在目标机上替换该路径的人可以利用；但此人本就能读取该文件。路径策略在工作站侧执行，目标机上的权限边界仍然只是只读账户本身。

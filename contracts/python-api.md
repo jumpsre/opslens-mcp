@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.3.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.3.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -148,12 +148,15 @@ def check(host: HostConfig, tool: str, path: str) -> str          # 返回规范
 ```python
 class BinaryData(ValueError): ...
 
-def decode(data: bytes) -> tuple[str, str]      # (文本, "utf-8" | "gb18030")；含 NUL 或两种编码都失败抛 BinaryData
+def strip_partial_lines(data: bytes, *, first: bool, last: bool) -> bytes
+                                                # 0.3.1：解码前按字节去掉不完整的首行/末行；没有换行符时返回空字节串
+def decode(data: bytes) -> tuple[str, str]      # (文本, "utf-8" | "gb18030")；含 NUL 或两种编码都失败抛 BinaryData；去掉 UTF-8 BOM
 def tail_lines(text: str, *, drop_first_partial: bool) -> list[str]
 def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> tuple[list[str], int, bool]
                                                 # (返回的行, 匹配总数, 是否截断)；取最后 max_lines 条匹配行，保持时间顺序
 ```
 - `contains` 为不区分大小写的普通子串匹配，不是正则。
+- 按字节截取得到的数据（`file.head`、`file.tail` 的输出，且文件大于截取长度时）必须先经 `strip_partial_lines` 再 `decode`，否则切在多字节字符中间的 UTF-8 文本会被误判为二进制。
 - 单行超过 2000 个字符时截断到 2000（在脱敏之后）。
 
 ### `opslens.redact`（文本规则扩充）

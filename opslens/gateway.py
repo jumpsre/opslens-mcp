@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Mapping
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from .tools import HANDLERS, ToolContext, ToolError
 
 TOOLS = tuple(name for name in toolspec.TOOL_SPECS if name in HANDLERS)
 TOOL_TIMEOUT_S = 60
+_CANCEL_AUDIT_TIMEOUT_S = 2
 _MESSAGES = {
     "INVALID_ARGUMENT": "Invalid tool or arguments.",
     "DENIED": "Access denied.",
@@ -31,8 +32,18 @@ _MESSAGES = {
     "AUDIT_UNAVAILABLE": "Audit storage unavailable.",
     "INTERNAL": "Internal error.",
 }
-_UNSUPPORTED_REASONS = {
-    "unit not found": ("Unit not found.", "unit_not_found"),
+_REASON_MESSAGES = {
+    ("UNAVAILABLE", "connect"): _MESSAGES["UNAVAILABLE"],
+    ("UNAVAILABLE", "auth"): _MESSAGES["UNAVAILABLE"],
+    ("UNAVAILABLE", "host_key"): _MESSAGES["UNAVAILABLE"],
+    ("UNSUPPORTED", "unit_not_found"): "Unit not found.",
+    ("UNSUPPORTED", "process_not_found"): "Process not found.",
+    ("UNSUPPORTED", "not_found"): "Not found.",
+    ("UNSUPPORTED", "not_regular_file"): "Not a regular file.",
+    ("UNSUPPORTED", "not_directory"): "Not a directory.",
+    ("UNSUPPORTED", "binary_file"): "Binary or undecodable file.",
+    ("PERMISSION_DENIED", "journal_group"): _MESSAGES["PERMISSION_DENIED"],
+    ("PERMISSION_DENIED", "file_mode"): _MESSAGES["PERMISSION_DENIED"],
 }
 
 
@@ -40,11 +51,11 @@ def _error(request_id: str, code: str, reason: str | None = None) -> dict:
     if code not in _MESSAGES:
         code = "INTERNAL"
     error: dict[str, Any] = {"code": code, "message": _MESSAGES[code]}
-    if code == "UNAVAILABLE" and reason in ("connect", "auth", "host_key"):
+    if reason == "unit not found":  # Legacy key from the service handler.
+        reason = "unit_not_found"
+    if type(reason) is str and (code, reason) in _REASON_MESSAGES:
+        error["message"] = _REASON_MESSAGES[code, reason]
         error["details"] = {"reason": reason}
-    elif code == "UNSUPPORTED" and reason in _UNSUPPORTED_REASONS:
-        error["message"], public_reason = _UNSUPPORTED_REASONS[reason]
-        error["details"] = {"reason": public_reason}
     return {"request_id": request_id, "error": error}
 
 
@@ -89,7 +100,7 @@ class Gateway:
             return _error(request_id, exc.code, exc.reason)
         except TimeoutError:
             return _error(request_id, "TIMEOUT")
-        except (Exception, asyncio.CancelledError):
+        except Exception:
             return _error(request_id, "INTERNAL")
 
     async def call(self, subject: str, tool: str, arguments: Mapping[str, Any]) -> dict:
@@ -120,36 +131,56 @@ class Gateway:
         audit = self.audit
         if audit is None:
             return _error(request_id, "AUDIT_UNAVAILABLE")
-        if args and "label" in args:
+        if args:
             # Keep the original filter local even when the request was rate limited.
             try:
-                args = {**args, "label": ctx.redact_text(args["label"])}
+                for key in ("label", "contains"):
+                    if key in args:
+                        args = {**args, key: ctx.redact_text(args[key])}
             except ToolError as exc:
                 args = None
                 result = _error(request_id, exc.code)
-        try:
-            await asyncio.to_thread(audit.start, request_id, subject, name, host_id, args, self.config.digest)
-        except (Exception, asyncio.CancelledError):
-            return _error(request_id, "AUDIT_UNAVAILABLE")
 
-        if result is None:
-            result = await self._execute(request_id, tool, ctx)
-        if "error" not in result:
+        async def finish(status: str, size: int) -> None:
+            await asyncio.to_thread(audit.finish, request_id, status, ctx.commands,
+                                    int((time.monotonic() - started) * 1000), size, ctx.redactions)
+
+        start = asyncio.create_task(asyncio.to_thread(
+            audit.start, request_id, subject, name, host_id, args, self.config.digest,
+        ))
+        try:
+            # Keep START awaitable if cancellation arrives while SQLite is writing it.
             try:
-                await asyncio.to_thread(
-                    audit.put_evidence, result["evidence_id"], request_id, host_id,
-                    tool, result["observed_at"], result, self.config.evidence_retention_days,
-                )
-            except (Exception, asyncio.CancelledError):
-                result = _error(request_id, "AUDIT_UNAVAILABLE")
+                await asyncio.shield(start)
+            except Exception:
+                return _error(request_id, "AUDIT_UNAVAILABLE")
+            if result is None:
+                result = await self._execute(request_id, tool, ctx)
+            if "error" not in result:
+                try:
+                    await asyncio.to_thread(
+                        audit.put_evidence, result["evidence_id"], request_id, host_id,
+                        tool, result["observed_at"], result, self.config.evidence_retention_days,
+                    )
+                except Exception:
+                    result = _error(request_id, "AUDIT_UNAVAILABLE")
+        except asyncio.CancelledError:
+            # The original cancellation has been delivered. A second one can stop cleanup.
+            with suppress(Exception, asyncio.CancelledError):
+                async with asyncio.timeout(_CANCEL_AUDIT_TIMEOUT_S):
+                    await start
+                    await finish("CANCELLED", 0)
+            raise
+        except Exception:
+            result = _error(request_id, "INTERNAL")
+
         try:
             if "error" in result:
                 status = result["error"]["code"]
             else:
                 status = "PARTIAL" if result["partial"] else "OK"
             size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
-            await asyncio.to_thread(audit.finish, request_id, status, ctx.commands,
-                                    int((time.monotonic() - started) * 1000), size, ctx.redactions)
-        except (Exception, asyncio.CancelledError):
+            await finish(status, size)
+        except Exception:
             return _error(request_id, "AUDIT_UNAVAILABLE")
         return result

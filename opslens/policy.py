@@ -1,4 +1,4 @@
-"""Host authorization, M1 disclosure rules and per-subject rate limits."""
+"""Host authorization, disclosure rules and per-subject rate limits."""
 
 import time
 from collections import deque
@@ -6,11 +6,18 @@ from collections.abc import Callable
 from threading import Lock
 
 from .config import Config, HostConfig
+from .toolspec import TOOL_SPECS
 
 
-_METADATA_TOOLS = {"list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage"}
-_M1_TOOLS = _METADATA_TOOLS | {"list_processes", "list_services", "get_service_detail", "list_listeners"}
+_METADATA_TOOLS = {
+    "list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage",
+    "get_kernel_params", "get_io_stats", "get_network_config",
+}
 _RESTRICTED_FIELDS = {
+    "read_config": ("content", "line_count", "encoding"),
+    "get_scheduled_tasks": ("content",),
+    "get_process_detail": ("cmdline",),
+    "list_containers": ("command",),
     "list_processes": ("cmdline",),
     "get_service_detail": ("exec_start", "environment_keys"),
 }
@@ -24,7 +31,9 @@ def authorize(config: Config, host_id: str, tool_group: str) -> HostConfig | Non
 def tool_allowed(sensitivity: str, tool: str) -> bool:
     if sensitivity == "metadata_only":
         return tool in _METADATA_TOOLS
-    return sensitivity in ("standard", "restricted") and tool in _M1_TOOLS
+    if sensitivity == "restricted" and tool in ("read_journal", "read_log"):
+        return False
+    return sensitivity in ("standard", "restricted") and tool in TOOL_SPECS
 
 
 def withhold_fields(sensitivity: str, tool: str) -> tuple[str, ...]:

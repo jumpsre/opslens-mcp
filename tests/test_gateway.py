@@ -91,6 +91,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         for reason in ("connect", "auth", "host_key"):
             self.transport.return_value = ExecResult(None, b"", b"EXAMPLE", False, False, reason)
             error = await self.error("UNAVAILABLE")
+            self.assertEqual(error["message"], "Host unavailable.")
             self.assertEqual(error["details"], {"reason": reason})
         self.assertEqual(self.transport.await_count, 3)
 
@@ -119,11 +120,111 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             "details": {"reason": "unit_not_found"},
         })
 
-    async def test_unknown_unsupported_reason_is_private(self):
-        handler = AsyncMock(side_effect=ToolError("UNSUPPORTED", "unit not found EXAMPLE"))
-        with patch.dict(HANDLERS, {"get_host_facts": handler}):
-            error = await self.error("UNSUPPORTED")
-        self.assertEqual(error, {"code": "UNSUPPORTED", "message": "Required command or data unavailable."})
+    async def test_handler_reasons(self):
+        cases = (
+            ("UNSUPPORTED", "unit_not_found", "Unit not found."),
+            ("UNSUPPORTED", "process_not_found", "Process not found."),
+            ("UNSUPPORTED", "not_found", "Not found."),
+            ("UNSUPPORTED", "not_regular_file", "Not a regular file."),
+            ("UNSUPPORTED", "not_directory", "Not a directory."),
+            ("UNSUPPORTED", "binary_file", "Binary or undecodable file."),
+            ("PERMISSION_DENIED", "journal_group", "Command permission denied."),
+            ("PERMISSION_DENIED", "file_mode", "Command permission denied."),
+        )
+        for code, reason, message in cases:
+            handler = AsyncMock(side_effect=ToolError(code, reason))
+            with self.subTest(reason=reason), patch.dict(HANDLERS, {"get_host_facts": handler}):
+                error = await self.error(code)
+                self.assertEqual(error, {"code": code, "message": message, "details": {"reason": reason}})
+
+    async def test_unknown_or_mismatched_reasons_are_private(self):
+        cases = (
+            ("UNSUPPORTED", "unit not found EXAMPLE", "Required command or data unavailable."),
+            ("UNAVAILABLE", "file_mode", "Host unavailable."),
+            ("PERMISSION_DENIED", "auth", "Command permission denied."),
+            ("DENIED", "not_found", "Access denied."),
+        )
+        for code, reason, message in cases:
+            handler = AsyncMock(side_effect=ToolError(code, reason))
+            with self.subTest(code=code), patch.dict(HANDLERS, {"get_host_facts": handler}):
+                self.assertEqual(await self.error(code), {"code": code, "message": message})
+
+    async def cancel_running_call(self):
+        running = asyncio.Event()
+
+        async def handler(ctx):
+            running.set()
+            await asyncio.Event().wait()
+
+        with patch.dict(HANDLERS, {"list_hosts": handler}):
+            task = asyncio.create_task(self.gateway.call("operator", "list_hosts", {}))
+            await asyncio.wait_for(running.wait(), 2)
+            task.cancel("original")
+            with self.assertRaisesRegex(asyncio.CancelledError, "original"):
+                await task
+
+    async def test_cancel_records_end_without_evidence(self):
+        await self.cancel_running_call()
+        start, end = self.gateway.audit.list_events()
+        self.assertEqual(start["phase"], "START")
+        self.assertEqual(end["request_id"], start["request_id"])
+        self.assertEqual((end["phase"], end["status"], end["bytes_out"]), ("END", "CANCELLED", 0))
+        self.assertEqual(self.gateway.audit._db.execute("SELECT count(*) FROM evidence").fetchone()[0], 0)
+
+    async def test_cancel_preserves_start_on_finish_failure(self):
+        for failure in (OSError, asyncio.CancelledError):
+            with self.subTest(failure=failure), patch.object(
+                self.gateway.audit, "finish", side_effect=failure
+            ) as finish:
+                await self.cancel_running_call()
+                finish.assert_called_once()
+                self.assertEqual(self.gateway.audit.list_events()[-1]["phase"], "START")
+
+    async def test_cancel_cleanup_timeout_preserves_original_cancellation(self):
+        to_thread = asyncio.to_thread
+        attempted = asyncio.Event()
+
+        async def stalled_finish(func, *args):
+            if func == self.gateway.audit.finish:
+                attempted.set()
+                await asyncio.Event().wait()
+            return await to_thread(func, *args)
+
+        with patch("opslens.gateway.asyncio.to_thread", stalled_finish), patch(
+            "opslens.gateway._CANCEL_AUDIT_TIMEOUT_S", 0
+        ):
+            await asyncio.wait_for(self.cancel_running_call(), 3)
+        self.assertTrue(attempted.is_set())
+        self.assertEqual([row["phase"] for row in self.gateway.audit.list_events()], ["START"])
+
+    async def test_cancel_during_start_waits_for_registration(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        to_thread = asyncio.to_thread
+
+        async def delayed_start(func, *args):
+            if func == self.gateway.audit.start:
+                entered.set()
+                await release.wait()
+            return await to_thread(func, *args)
+
+        with patch("opslens.gateway.asyncio.to_thread", delayed_start):
+            task = asyncio.create_task(self.gateway.call("operator", "get_host_facts", {"host_id": "node"}))
+            await asyncio.wait_for(entered.wait(), 2)
+            task.cancel()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.transport.assert_not_awaited()
+        events = self.gateway.audit.list_events()
+        self.assertEqual([(e["phase"], e["status"]) for e in events], [("START", None), ("END", "CANCELLED")])
+
+    async def test_denied_log_filter_is_redacted_in_audit(self):
+        args = {"host_id": "node", "path": "/var/log/example", "contains": "token=EXAMPLE"}
+        with patch("opslens.gateway.TOOLS", ("read_log",)):
+            await self.error("DENIED", args, "read_log")
+        self.assertEqual(json.loads(self.gateway.audit.list_events()[0]["arguments"])["contains"],
+                         "token=[REDACTED]")
 
     async def test_timeout(self):
         with patch("opslens.gateway.TOOL_TIMEOUT_S", 0):

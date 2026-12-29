@@ -49,17 +49,32 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(detail["tasks_current"], 4 if distro == "ubuntu2204" else None)
                 self.assertEqual(detail["memory_current_bytes"], 123456 if distro == "ubuntu2204" else None)
 
-    def test_optional_properties_and_repeated_files(self):
+    def test_oneshot_commands_in_order(self):
+        schema = load(SCHEMAS / "tools/get_service_detail.json")
+        for distro, count in (("rocky8", 2), ("ubuntu2204", 3)):
+            with self.subTest(distro=distro):
+                detail = parse_show(fixture(distro, "show-oneshot"))
+                self.assertEqual(validate(detail, schema), [])
+                commands = ["/opt/example/job prepare", "/opt/example/job run", "/opt/example/job clean"]
+                self.assertEqual(detail["exec_start"], " ; ".join(commands[:count]))
+
+    def test_malformed_repeated_command(self):
+        with self.assertRaises(ParseError):
+            parse_show(fixture("rocky8", "show-oneshot") + "\nExecStart={ path=/opt/example/job }")
+
+    def test_optional_properties_and_last_value(self):
         text = ("Id=example.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\n"
+                "MainPID=123\nEnvironment=OLD=S3cr3t-EXAMPLE\n"
                 "MainPID=0\nActiveEnterTimestamp=\nTasksCurrent=18446744073709551615\n"
-                "EnvironmentFiles=/etc/one (ignore_errors=no) -/etc/two (ignore_errors=yes)\n"
-                "EnvironmentFiles=/etc/three (ignore_errors=no)\n"
+                "EnvironmentFiles=/etc/one (ignore_errors=no)\n"
+                "EnvironmentFiles=-/etc/two (ignore_errors=yes) /etc/three (ignore_errors=no)\n"
                 "Environment=A= B='two words' \"C=x=y\"")
         detail = parse_show(text)
         for key in ("main_pid", "tasks_current", "active_since", "exec_start"):
             self.assertIsNone(detail[key])
         self.assertEqual(detail["environment_keys"], ["A", "B", "C"])
-        self.assertEqual(detail["environment_files"], ["/etc/one", "/etc/two", "/etc/three"])
+        self.assertNotIn("S3cr3t-EXAMPLE", repr(detail))
+        self.assertEqual(detail["environment_files"], ["/etc/two", "/etc/three"])
 
     def test_timezone_rollover(self):
         text = fixture("centos7").replace("09:00:00 UTC", "01:00:00 +0900")

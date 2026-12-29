@@ -1,0 +1,11 @@
+Id=example-job.service
+Description=Example batch job
+LoadState=loaded
+ActiveState=inactive
+SubState=dead
+UnitFileState=static
+FragmentPath=/usr/lib/systemd/system/example-job.service
+Restart=no
+MainPID=0
+ExecStart={ path=/opt/example/job ; argv[]=/opt/example/job prepare ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+ExecStart={ path=/opt/example/job ; argv[]=/opt/example/job run ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }

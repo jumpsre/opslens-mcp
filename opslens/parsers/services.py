@@ -115,7 +115,7 @@ def _exec_start(value: str) -> str | None:
 
 def parse_show(text: str) -> dict:
     props = {}
-    files = []
+    commands = []
     for line in text.split("\n"):
         if not line.strip():
             continue
@@ -123,10 +123,10 @@ def parse_show(text: str) -> dict:
         if not separator or not re.fullmatch("[A-Za-z0-9]+", key):
             raise ParseError("Invalid unit property")
         value = value.strip()
-        if key == "EnvironmentFiles":
-            files.extend(_environment_files(value))
-        elif key in props:
-            raise ParseError("Duplicate unit property")
+        if key == "ExecStart":
+            command = _exec_start(value)
+            if command is not None:
+                commands.append(command)
         else:
             props[key] = value
 
@@ -145,7 +145,7 @@ def parse_show(text: str) -> dict:
         "unit_file_state": props.get("UnitFileState") or None,
         "fragment_path": props.get("FragmentPath") or None,
         "main_pid": _number(props.get("MainPID", "")) or None,
-        "exec_start": _exec_start(props.get("ExecStart", "")),
+        "exec_start": " ; ".join(commands) or None,
         "user": props.get("User") or None,
         "group": props.get("Group") or None,
         "working_directory": props.get("WorkingDirectory") or None,
@@ -156,7 +156,7 @@ def parse_show(text: str) -> dict:
         "memory_current_bytes": _number(props.get("MemoryCurrent", ""), *unset),
         "tasks_current": _number(props.get("TasksCurrent", ""), *unset),
         "environment_keys": _environment_keys(props.get("Environment", "")),
-        "environment_files": files,
+        "environment_files": _environment_files(props.get("EnvironmentFiles", "")),
         "requires": props.get("Requires", "").split(),
         "after": props.get("After", "").split(),
     }

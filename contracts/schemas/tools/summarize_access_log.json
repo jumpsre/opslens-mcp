@@ -1,0 +1,237 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "path",
+    "resolved_path",
+    "size_bytes",
+    "format",
+    "parsed_lines",
+    "unparsed_lines",
+    "first_timestamp",
+    "last_timestamp",
+    "window_seconds",
+    "requests_per_minute",
+    "status_classes",
+    "top_status",
+    "methods",
+    "top_paths",
+    "top_clients",
+    "request_time",
+    "truncated"
+  ],
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "resolved_path": {
+      "type": "string"
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "format": {
+      "enum": [
+        "common",
+        "combined"
+      ]
+    },
+    "parsed_lines": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "unparsed_lines": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "first_timestamp": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_timestamp": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "window_seconds": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "requests_per_minute": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "average",
+            "peak"
+          ],
+          "properties": {
+            "average": {
+              "type": "number",
+              "minimum": 0
+            },
+            "peak": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "status_classes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "2xx",
+        "3xx",
+        "4xx",
+        "5xx",
+        "other"
+      ],
+      "properties": {
+        "2xx": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "3xx": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "4xx": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "5xx": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "top_status": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "count"
+        ],
+        "properties": {
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "methods": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "top_paths": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "count",
+          "errors_5xx"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors_5xx": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "top_clients": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "count"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "request_time": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "p50_ms",
+            "p95_ms",
+            "max_ms"
+          ],
+          "properties": {
+            "p50_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "p95_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_ms": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_sshd_config",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "source": "effective",
+    "settings": {
+      "port": [
+        "22"
+      ],
+      "permitrootlogin": "yes",
+      "passwordauthentication": "yes",
+      "permitemptypasswords": "no",
+      "pubkeyauthentication": "yes",
+      "maxauthtries": "6",
+      "x11forwarding": "no",
+      "allowtcpforwarding": "yes",
+      "clientaliveinterval": "0",
+      "listenaddress": [
+        "0.0.0.0:22",
+        "[::]:22"
+      ],
+      "usepam": "yes",
+      "loglevel": "INFO"
+    }
+  }
+}

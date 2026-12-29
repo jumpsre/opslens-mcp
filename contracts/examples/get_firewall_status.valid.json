@@ -1,0 +1,41 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_firewall_status",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "any_active": true,
+    "services": [
+      {
+        "name": "firewalld",
+        "active": "active",
+        "enabled": "enabled"
+      },
+      {
+        "name": "ufw",
+        "active": "inactive",
+        "enabled": "not-found"
+      },
+      {
+        "name": "nftables",
+        "active": "inactive",
+        "enabled": "disabled"
+      },
+      {
+        "name": "iptables",
+        "active": "inactive",
+        "enabled": "not-found"
+      },
+      {
+        "name": "ip6tables",
+        "active": "inactive",
+        "enabled": "not-found"
+      }
+    ]
+  }
+}

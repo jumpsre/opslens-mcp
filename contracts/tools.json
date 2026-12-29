@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.3.2",
+  "contract_version": "0.4.0",
   "tools": [
     {
       "name": "list_hosts",
@@ -597,60 +597,213 @@
       ]
     },
     {
-      "name": "summarize_access_log",
-      "group": "logs",
-      "milestone": "M3",
-      "status": "planned",
-      "description": "Request volume, status code distribution and slow request counts from a web access log; no raw URLs."
-    },
-    {
-      "name": "get_cluster_evidence",
-      "group": "cluster",
-      "milestone": "M3",
-      "status": "planned",
-      "description": "Process and configuration evidence of clustering: keepalived, load balancer upstreams, replication roles."
-    },
-    {
       "name": "get_accounts",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "Local accounts: UID 0, login shells, locked or empty password status. Never returns password hashes."
+      "status": "frozen",
+      "description": "Local accounts on a host: UID, primary group, home, login shell, whether the account can log in, members of privileged groups, and (when the sudo rule is installed) password status: empty, locked, last change and expiry policy. Password hashes are never read or returned. password_status_available=false means the status fields are null and you cannot tell whether any account has an empty password. Accounts from LDAP or other directories are not included.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "cat /etc/passwd",
+        "cat /etc/group",
+        "sudo -n lslogins -p -a --export"
+      ]
     },
     {
       "name": "get_sudo_rules",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "Effective sudo rules on the host."
+      "status": "frozen",
+      "description": "Every sudo rule on a host, parsed from /etc/sudoers and its included files: who (user or %group), run as whom, which commands, and whether a password is required. unrestricted lists principals allowed to run any command; nopasswd_unrestricted lists those who can do so without a password. Requires the sudo rule for cvtsudoers; without it the call fails with PERMISSION_DENIED. Aliases are expanded where possible.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "sudo -n cvtsudoers -f json /etc/sudoers"
+      ]
     },
     {
       "name": "get_sshd_config",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "Effective sshd configuration."
+      "status": "frozen",
+      "description": "Security-relevant sshd settings of a host. source=effective means the values come from sshd's own test mode (defaults and Include files resolved; needs the sudo rule). source=file means only /etc/ssh/sshd_config could be read: defaults and included files are NOT reflected, so an absent setting means 'not set in that file', not 'disabled'. Keys are lower-case; settings that can repeat are lists.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "sudo -n sshd -T",
+        "cat /etc/ssh/sshd_config"
+      ]
     },
     {
-      "name": "get_firewall_rules",
+      "name": "get_firewall_status",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "Summary of active firewall rules."
+      "status": "frozen",
+      "description": "Whether a host firewall service is running and enabled at boot: firewalld, ufw, nftables, iptables, ip6tables. This version reports service state only; the rules themselves need root and are NOT collected, so an active firewall says nothing about which ports it allows. any_active=false means no known firewall service is running on the host (network-level firewalls outside the host are not visible).",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "systemctl is-active firewalld ufw nftables iptables ip6tables",
+        "systemctl is-enabled firewalld ufw nftables iptables ip6tables"
+      ]
     },
     {
       "name": "list_privileged_files",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "SUID/SGID and world-writable files in bounded system directories."
+      "status": "frozen",
+      "description": "Files with elevated privilege on a host: set-uid and set-gid executables under the standard binary directories and /opt, and world-writable files or directories (without the sticky bit) under /etc, /usr/local and /opt. common=true marks set-uid programs that ship with most distributions (passwd, sudo, su, mount and similar); review the ones with common=false first. The search is bounded to those directories and does not cross filesystems; a TRUNCATED or TIMEOUT gap means the list is incomplete.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "find /usr/bin /usr/sbin /bin /sbin /usr/local/bin /usr/local/sbin /usr/libexec /opt -xdev -type f -perm /6000 -printf %m\\t%u\\t%g\\t%s\\t%T@\\t%p\\n",
+        "find /etc /usr/local /opt -xdev -perm -0002 -not -type l -not -perm -1000 -printf %y\\t%m\\t%u\\t%g\\t%p\\n"
+      ]
     },
     {
       "name": "get_pending_updates",
       "group": "security",
       "milestone": "M3",
-      "status": "planned",
-      "description": "Pending security updates from the existing package cache, without refreshing repositories."
+      "status": "frozen",
+      "description": "Pending package updates according to the host's existing package cache, and whether a reboot is pending. The cache is never refreshed: cache_age_hours tells how stale it is, and an empty list with an old cache does not mean the host is up to date. Only apt-based systems (Debian, Ubuntu) are supported in this version; on other systems the call fails with UNSUPPORTED.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "apt-get -s -o Debug::NoLocking=true upgrade",
+        "stat -c %Y -- /var/lib/apt/lists",
+        "ls /var/run/reboot-required"
+      ]
+    },
+    {
+      "name": "get_cluster_evidence",
+      "group": "cluster",
+      "milestone": "M3",
+      "status": "frozen",
+      "description": "Evidence of clustering on one host, derived from what is running: known cluster-capable software (keepalived, haproxy, pacemaker, redis, mysql, postgres, etcd, zookeeper, kafka, kubernetes and similar) with its processes, units, listening ports, connected peers and command-line hints, plus secondary IP addresses that may be virtual IPs. same_service=true on a peer means its port equals one of the component's own listening ports, suggesting another cluster member. This is evidence, not proof of replication health or failover. Run it on every node and compare.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          }
+        }
+      },
+      "commands": [
+        "ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,args=",
+        "ps -eo pid=,comm=",
+        "ss -H -lntup",
+        "ss -H -tnp state established",
+        "ip -o addr show"
+      ]
+    },
+    {
+      "name": "summarize_access_log",
+      "group": "logs",
+      "milestone": "M3",
+      "status": "frozen",
+      "description": "Traffic statistics from the tail (last 1 MiB) of one web access log inside the host's configured log_paths, in common or combined format (nginx, Apache): time span covered, request rate, status code distribution, busiest paths with query strings removed, busiest client addresses, methods, and request-time percentiles when the log records them. It never returns raw log lines. first_timestamp and last_timestamp show which period the numbers describe; that is the end of the file, not a period you choose. Fails with UNSUPPORTED when most lines do not match a known format.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_id",
+          "path"
+        ],
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^(?!.*(^|/)\\.\\.?(/|$))/[A-Za-z0-9_.@+,:=/-]{1,255}$",
+            "description": "Absolute path, for example /var/log/nginx/access.log."
+          },
+          "top": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "How many paths and clients to list. Default 10."
+          }
+        }
+      },
+      "commands": [
+        "realpath -e -- {path}",
+        "stat -c %F:%s:%a:%U:%G:%Y -- {path}",
+        "tail -c 1048576 -- {path}"
+      ]
     }
   ]
 }

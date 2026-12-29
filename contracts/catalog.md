@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.3.2。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.4.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -100,6 +100,29 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 
 `list_connections` 另外执行 M1 的 `net.listen`（不用 sudo）取得本机监听端口，用于判断连接方向；`get_network_config` 复用 M1 的 `host.addresses`。
 
+## M3 命令表
+本表的条目默认远端超时 10 秒；`priv.*` 两条为 30 秒（目录遍历）。
+
+| 条目 | 命令 | 权限 | 用于工具 | 说明 |
+|---|---|---|---|---|
+| `acct.passwd` | `cat /etc/passwd` | 普通 | `get_accounts` | 全局可读，不含口令哈希 |
+| `acct.group` | `cat /etc/group` | 普通 | `get_accounts` | 取高权限组的成员 |
+| `acct.lslogins_sudo` | `lslogins -p -a --export` | **sudo** | `get_accounts` | 口令是否为空、是否锁定、修改与过期策略。只输出状态，不输出哈希。**不得以非 root 执行**：非 root 时它把读不到的口令显示为"空"，结果有误导性。被拒、`sudo=false` 或程序不存在（util-linux 低于 2.25）时口令状态字段为 `null` |
+| `sudo.rules_sudo` | `cvtsudoers -f json /etc/sudoers` | **sudo** | `get_sudo_rules` | 解析主文件及其包含的文件。被拒或 `sudo=false` → `PERMISSION_DENIED`；程序不存在（sudo 低于 1.8.23）→ `UNSUPPORTED` |
+| `ssh.effective_sudo` | `sshd -T` | **sudo** | `get_sshd_config` | sshd 的测试模式，输出最终生效的配置，不启动服务 |
+| `ssh.config_file` | `cat /etc/ssh/sshd_config` | 普通 | `get_sshd_config` | sudo 被拒或 `sudo=false` 时的退路；`source` 为 `file` 并记缺口。读不到（RHEL 系默认 0600）→ `PERMISSION_DENIED` |
+| `fw.active` | `systemctl is-active firewalld ufw nftables iptables ip6tables` | 普通 | `get_firewall_status` | 每行对应一个单元；有单元未激活时退出码非零属正常 |
+| `fw.enabled` | `systemctl is-enabled firewalld ufw nftables iptables ip6tables` | 普通 | `get_firewall_status` | 同上；失败时 `enabled` 为 `null` |
+| `priv.setid` | `find /usr/bin /usr/sbin /bin /sbin /usr/local/bin /usr/local/sbin /usr/libexec /opt -xdev -type f -perm /6000 -printf %m\t%u\t%g\t%s\t%T@\t%p\n` | 普通 | `list_privileged_files` | 目录不存在或个别子目录无权限时退出码非零但其余照常输出 |
+| `priv.world_writable` | `find /etc /usr/local /opt -xdev -perm -0002 -not -type l -not -perm -1000 -printf %y\t%m\t%u\t%g\t%p\n` | 普通 | `list_privileged_files` | 排除符号链接与带粘滞位的目录 |
+| `upd.apt` | `apt-get -s -o Debug::NoLocking=true upgrade` | 普通 | `get_pending_updates` | 模拟运行，不加锁、不刷新、不安装。取 `Inst` 开头的行；来源含 `-security` 的记为安全更新。程序不存在 → `UNSUPPORTED`（`package_manager_unsupported`） |
+| `upd.apt_cache` | `stat -c %Y -- /var/lib/apt/lists` | 普通 | `get_pending_updates` | 缓存目录的修改时间，换算为 `cache_age_hours` |
+| `upd.reboot` | `ls /var/run/reboot-required` | 普通 | `get_pending_updates` | 存在即需要重启；不存在（退出码 2）为不需要 |
+
+`get_cluster_evidence` 不引入新命令：复用 `proc.list`、`proc.comm`、`net.listen_sudo`/`net.listen`、`net.conn_sudo`/`net.conn`、`host.addresses`。`summarize_access_log` 复用 `file.realpath`、`file.stat`、`file.tail`，路径策略与 `read_log` 相同（`log_paths`）。
+
+未获批准、因此本版本不包含的 sudo 命令：`nft list ruleset`、`iptables-save`（防火墙规则）、`dnf -C -q updateinfo list --security`（RHEL 系补丁）。相应地 `get_firewall_status` 只报告服务状态，`get_pending_updates` 只支持 apt。
+
 ## 接入检查命令（仅 `opslens check-host` 使用，不对模型开放）
 | 条目 | 命令 | 权限 | 说明 |
 |---|---|---|---|
@@ -125,7 +148,7 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | `{pid}` | 模型参数 `pid` | 1 到 4194304 的整数 |
 
 ## 路径策略
-适用于 `read_config`、`read_log`、`list_directory`。目的：模型只能读配置中明确放行的目录，且读不到专门存放密钥的文件。
+适用于 `read_config`、`read_log`、`list_directory`、`summarize_access_log`（后者按 `read_log` 的规则处理，且主机为 `restricted` 时直接 `DENIED`）。目的：模型只能读配置中明确放行的目录，且读不到专门存放密钥的文件。
 
 **允许范围**（来自主机配置；路径等于某个前缀，或以"前缀 + `/`"开头）：
 
@@ -133,6 +156,7 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 |---|---|
 | `read_config` | `read_paths` |
 | `read_log` | `log_paths` |
+| `summarize_access_log` | `log_paths` |
 | `list_directory` | `read_paths` 与 `log_paths` |
 
 比较前先做词法规范化：合并连续的 `/`，去掉结尾的 `/`。主机没有配置对应前缀时，该工具对这台主机一律 `DENIED`。
@@ -166,18 +190,30 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 ## sudoers 模板内容
 ```
 # /etc/sudoers.d/opslens-ro  —— 用 visudo -cf 校验后放置，权限 0440
+# 每个别名是一条写死参数的只读命令（按发行版列出几个路径）。
+# 不想授权某一条：删掉它的 Cmnd_Alias 行，并从最后一行的列表里去掉它的名字。
 Defaults:opslens-ro !requiretty, !lecture
+
 # M1：监听套接字及其进程
-opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup
+Cmnd_Alias OL_LISTEN = /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup
 # M2：已建立的 TCP 连接及其进程
-opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -tnp state established, /bin/ss -H -tnp state established, /usr/sbin/ss -H -tnp state established, /usr/bin/ss -H -tnp state established
+Cmnd_Alias OL_CONN = /sbin/ss -H -tnp state established, /bin/ss -H -tnp state established, /usr/sbin/ss -H -tnp state established, /usr/bin/ss -H -tnp state established
 # M2：哪些用户有个人 crontab（只列文件名，不读内容）
-opslens-ro ALL=(root) NOPASSWD: /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool/cron -type f
+Cmnd_Alias OL_CRON = /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool/cron -type f
 # M2：容器清单
-opslens-ro ALL=(root) NOPASSWD: /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
+Cmnd_Alias OL_DOCKER = /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
+# M3：账户口令状态（只输出状态，不输出哈希）
+Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export, /usr/bin/lslogins -p -a --export
+# M3：全部 sudo 规则
+Cmnd_Alias OL_SUDOERS = /bin/cvtsudoers -f json /etc/sudoers, /usr/bin/cvtsudoers -f json /etc/sudoers
+# M3：sshd 生效配置（测试模式，不启动服务）
+Cmnd_Alias OL_SSHD = /sbin/sshd -T, /usr/sbin/sshd -T
+
+opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_SUDOERS, OL_SSHD
 ```
 规则：
 - 命令部分只列绝对路径加写死的完整参数；不使用通配符，不授权 `ALL` 命令。sudo 要求参数逐字相同，因此无法在这些命令后追加 `-exec`、`-o` 等任何参数。
-- 每条规则可独立删除：对应工具会降级并在结果中说明缺口，不影响其他工具。
-- 各命令的路径集合：`ss` 为 `/sbin`、`/bin`、`/usr/sbin`、`/usr/bin`；`find` 为 `/bin`、`/usr/bin`；`docker` 为 `/bin`、`/usr/bin`、`/usr/local/bin`。
-- 新增 sudo 命令须经用户审批。审批记录：M1 的 `ss -H -lntup`（2026-12-29）；M2 的三条（2026-12-29）。
+- 模板用 `Cmnd_Alias` 给每条命令起名（0.4.0 起；授权的命令与此前相同）。每条可独立删除：删掉别名定义并从规则行的列表中去掉名字，对应工具会降级并在结果中说明缺口，不影响其他工具。
+- `sudo -l` 的输出是别名展开后的命令，`check-host` 按展开后的命令比对。
+- 各命令的路径集合：`ss` 为 `/sbin`、`/bin`、`/usr/sbin`、`/usr/bin`；`find` 为 `/bin`、`/usr/bin`；`docker` 为 `/bin`、`/usr/bin`、`/usr/local/bin`；`lslogins`、`cvtsudoers` 为 `/bin`、`/usr/bin`；`sshd` 为 `/sbin`、`/usr/sbin`。
+- 新增 sudo 命令须经用户审批。审批记录：M1 的 `ss -H -lntup`（2026-12-29）；M2 的三条（2026-12-29）；M3 的三条（2026-12-29）。同日未获批准：`nft list ruleset`、`iptables-save`、`dnf -C -q updateinfo list --security`。

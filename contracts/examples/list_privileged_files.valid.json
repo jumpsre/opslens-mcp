@@ -1,0 +1,48 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_privileged_files",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "setid_count": 2,
+    "setid": [
+      {
+        "path": "/usr/bin/passwd",
+        "mode": "4755",
+        "owner": "root",
+        "group": "root",
+        "size_bytes": 64152,
+        "mtime": "2026-02-06T12:54:00Z",
+        "setuid": true,
+        "setgid": false,
+        "common": true
+      },
+      {
+        "path": "/opt/orders/bin/helper",
+        "mode": "4755",
+        "owner": "root",
+        "group": "root",
+        "size_bytes": 18240,
+        "mtime": "2026-12-20T03:15:00Z",
+        "setuid": true,
+        "setgid": false,
+        "common": false
+      }
+    ],
+    "world_writable_count": 1,
+    "world_writable": [
+      {
+        "path": "/opt/orders/conf",
+        "type": "directory",
+        "mode": "0777",
+        "owner": "orders",
+        "group": "orders"
+      }
+    ]
+  }
+}

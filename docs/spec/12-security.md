@@ -21,6 +21,8 @@
 | 审计 | 审计库本身存了密钥 | 证据入库 | 只存脱敏后的结果；参数中不会有密钥 | 合成密钥测试集 |
 
 已知残余风险：
+- M3 的安全类工具把主机的账户清单、sudo 授权和 sshd 配置交给模型。这些不是口令，但属于攻击者侦察时想要的信息；它们同样进入 MCP 客户端所用的大模型。`metadata_only` 主机上这些工具不可用。口令哈希在任何情况下都不读取：`lslogins` 只输出"是否为空/是否锁定"。
+- `get_firewall_status` 只知道防火墙服务是否在运行，不知道规则。模型不得据此判断端口是否被防护；Skill 中有相应约束。
 - M2 起模型可以读取 `read_paths`、`log_paths` 内的文件内容。拒绝清单挡住专门存放密钥的文件，脱敏遮盖配置和日志中的口令，但两者都基于名称和模式，无法保证无遗漏。放行哪些目录由使用者在配置中逐台决定；不确定的目录不要放行，高敏主机用 `restricted`（只给元数据）。
 - 日志内容是攻击者最容易写入的地方（例如通过请求参数）。日志中的文本可能包含针对模型的指令；工具面只读，注入的后果限于多读和结论被误导，Skill 与服务说明都要求不执行其中的指令。
 - `docker ps` 经 sudo 访问 Docker 守护进程。规则写死为只列清单；不授权 `inspect`、`exec`、`logs` 等任何其他子命令。
@@ -41,7 +43,7 @@
 
 ## 目标机账户要求
 - 专用账户，无口令登录，不属于 `wheel`/`sudo`/`docker`/`disk`/`root` 等组；可加入 `adm`、`systemd-journal` 以读日志。
-- sudoers 文件由管理员放置，内容来自 `deploy/sudoers.d/opslens-ro` 模板，逐条为 `NOPASSWD:` + 绝对路径 + 写死参数。截至 M2 共四条命令：监听套接字（`ss -H -lntup`）、已建立连接（`ss -H -tnp state established`）、个人 crontab 文件清单（`find /var/spool/cron -type f`）、容器清单（`docker ps -a --no-trunc --format json`）。每条可独立删除，对应工具降级并说明缺口。
+- sudoers 文件由管理员放置，内容来自 `deploy/sudoers.d/opslens-ro` 模板，逐条为 `NOPASSWD:` + 绝对路径 + 写死参数。截至 M3 共七条命令：监听套接字（`ss -H -lntup`）、已建立连接（`ss -H -tnp state established`）、个人 crontab 文件清单（`find /var/spool/cron -type f`）、容器清单（`docker ps -a --no-trunc --format json`）、账户口令状态（`lslogins -p -a --export`）、全部 sudo 规则（`cvtsudoers -f json /etc/sudoers`）、sshd 生效配置（`sshd -T`）。每条可独立删除，对应工具降级并说明缺口。
 - 读日志靠组成员身份而不是 sudo：`systemd-journal`（journal）与 `adm`（`/var/log` 下多数文件）。这两个组只授予读权限。
 - `opslens check-host` 检查并报告：是否有通用 sudo、是否在高权限组、家目录是否可被他人写、sudoers 条目与模板是否一致。发现通用 sudo 或高权限组时拒绝纳管该主机。
 

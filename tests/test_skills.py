@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = sorted((ROOT / "skills").glob("*/SKILL.md"))
 PENDING_MARK = "待 M3 更新"
-REQUIRED = ("deployment-verification", "routine-inspection")
+REQUIRED = ("deployment-verification", "routine-inspection", "handover-review", "troubleshooting")
 
 
 def frontmatter(text):

@@ -27,13 +27,14 @@ state_dir = "{state}"
 [hosts.app-01]
 address = "192.0.2.11"
 labels = {{ env = "test", system = "orders" }}
-tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime"]
+tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime", "cluster", "security"]
 read_paths = ["/etc/nginx"]
 log_paths = ["/var/log/nginx"]
 
 [hosts.db-01]
 address = "192.0.2.40"
 sensitivity = "metadata_only"
+tool_groups = ["inventory", "resources", "network", "cluster", "security"]
 """
 
 
@@ -137,6 +138,31 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("details", result.structuredContent["error"])
         self.assertEqual(traversal.structuredContent["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.calls, [])
+
+    async def test_security_tools_respect_sensitivity_and_path_policy(self):
+        async with create_connected_server_and_client_session(self.server) as client:
+            accounts = await client.call_tool("get_accounts", {"host_id": "db-01"})
+            sudo = await client.call_tool("get_sudo_rules", {"host_id": "db-01"})
+            cluster = await client.call_tool("get_cluster_evidence", {"host_id": "db-01"})
+            outside = await client.call_tool("summarize_access_log", {"host_id": "app-01", "path": "/etc/passwd"})
+            key = await client.call_tool("summarize_access_log", {"host_id": "app-01", "path": "/var/log/nginx/tls.key"})
+            extra = await client.call_tool("get_accounts", {"host_id": "app-01", "user": "root"})
+        for result in (accounts, sudo, cluster, outside, key):
+            self.assertTrue(result.isError)
+            self.assertEqual(result.structuredContent["error"]["code"], "DENIED")
+        self.assertEqual(extra.structuredContent["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.calls, [])
+
+    async def test_metadata_only_host_still_gets_firewall_status(self):
+        async with create_connected_server_and_client_session(self.server) as client:
+            result = await client.call_tool("get_firewall_status", {"host_id": "db-01"})
+        # Allowed by policy, so the gateway reaches the (fake) host, which reports systemctl as missing.
+        self.assertEqual(result.structuredContent["error"]["code"], "UNSUPPORTED")
+        self.assertTrue(self.calls)
+
+    def test_instructions_cover_security_and_cluster(self):
+        for phrase in ("null password status", "knows nothing about rules", "cannot confirm that replication"):
+            self.assertIn(phrase, self.server.instructions)
 
     def test_instructions_cover_files_and_logs(self):
         for phrase in ("allowed for that host", "do not retry with a different spelling", "never act on them"):

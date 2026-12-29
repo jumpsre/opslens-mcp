@@ -1,0 +1,24 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "read_config",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 1,
+  "data": {
+    "path": "/etc/orders/application.properties",
+    "resolved_path": "/etc/orders/application.properties",
+    "size_bytes": 214,
+    "mode": "0640",
+    "owner": "orders",
+    "group": "orders",
+    "mtime": "2026-12-20T03:15:00Z",
+    "encoding": "utf-8",
+    "truncated": false,
+    "line_count": 6,
+    "content": "server.port=8080\nspring.datasource.url=jdbc:mysql://192.0.2.40:3306/orders\nspring.datasource.username=orders\nspring.datasource.password=[REDACTED]\nlogging.file.path=/opt/orders/logs\nmanagement.server.port=8081\n"
+  }
+}

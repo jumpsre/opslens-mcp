@@ -1,0 +1,41 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_scheduled_tasks",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "crontab": {
+      "path": "/etc/crontab",
+      "content": "SHELL=/bin/bash\n17 * * * * root run-parts /etc/cron.hourly\n"
+    },
+    "cron_d": [
+      {
+        "path": "/etc/cron.d/orders-cleanup",
+        "content": "0 3 * * * orders /opt/orders/bin/cleanup.sh --days 30\n"
+      }
+    ],
+    "periodic": {
+      "hourly": [],
+      "daily": [
+        "logrotate",
+        "man-db"
+      ],
+      "weekly": [],
+      "monthly": []
+    },
+    "user_crontabs": "orders",
+    "timers": [
+      {
+        "timer": "logrotate.timer",
+        "activates": "logrotate.service",
+        "active_state": "active",
+        "description": "Daily rotation of log files"
+      }
+    ]
+  }
+}

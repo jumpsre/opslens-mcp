@@ -1,0 +1,27 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_kernel_params",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "params": {
+      "vm.swappiness": "30",
+      "vm.max_map_count": "65530",
+      "fs.file-max": "1620904",
+      "net.core.somaxconn": "128",
+      "net.ipv4.ip_local_port_range": "32768 60999",
+      "net.netfilter.nf_conntrack_max": null,
+      "kernel.core_pattern": "core"
+    },
+    "transparent_hugepage": "always",
+    "open_files": {
+      "allocated": 4320,
+      "max": 1620904
+    }
+  }
+}

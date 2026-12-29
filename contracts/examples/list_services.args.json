@@ -21,6 +21,9 @@
     {
       "host_id": "app-01",
       "scope": "enabled"
+    },
+    {
+      "host_id": "app-01\n"
     }
   ]
 }

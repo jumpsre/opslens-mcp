@@ -1,5 +1,7 @@
 # 05 · MCP 接口契约草案
 
+> **v0.1 设计，已被 [docs/spec/](spec/01-overview.md) 取代。** 本文描述的是每台目标机部署采集器的方案，其中的命令、文件和工具名在 v0.2 中多数已不存在，仅作参考。
+
 建议使用 Streamable HTTP 和 TLS，入口为 https://mcp.example:8443/mcp 。按客户端绑定短期授权，服务端检查资源受众和用户权限。工具标注 readOnlyHint 仅供客户端理解，详见 [MCP ToolAnnotations](https://modelcontextprotocol.io/specification/2025-11-25/schema#toolannotations)。
 
 已实现子集与限制见 [试点操作手册](10-runbook.md)。下表包含后续规划。

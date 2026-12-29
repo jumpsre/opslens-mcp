@@ -1,0 +1,34 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_io_stats",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "sample_interval_s": 1.0,
+    "devices": [
+      {
+        "device": "sda",
+        "reads_per_s": 12.0,
+        "writes_per_s": 240.5,
+        "read_kib_per_s": 96.0,
+        "write_kib_per_s": 5120.0,
+        "await_ms": 4.2,
+        "util_pct": 61.3
+      },
+      {
+        "device": "dm-0",
+        "reads_per_s": 0.0,
+        "writes_per_s": 0.0,
+        "read_kib_per_s": 0.0,
+        "write_kib_per_s": 0.0,
+        "await_ms": null,
+        "util_pct": 0.0
+      }
+    ]
+  }
+}

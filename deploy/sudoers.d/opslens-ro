@@ -1,0 +1,3 @@
+# /etc/sudoers.d/opslens-ro  —— 用 visudo -cf 校验后放置，权限 0440
+Defaults:opslens-ro !requiretty, !lecture
+opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup

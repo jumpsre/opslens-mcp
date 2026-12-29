@@ -13,6 +13,9 @@
       "host_id": "app-01",
       "command": "id"
     },
-    {}
+    {},
+    {
+      "host_id": "app-01\n"
+    }
   ]
 }

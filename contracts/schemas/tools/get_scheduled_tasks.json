@@ -1,0 +1,150 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "crontab",
+    "cron_d",
+    "periodic",
+    "user_crontabs",
+    "timers"
+  ],
+  "properties": {
+    "crontab": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "content"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 100000
+            }
+          }
+        }
+      ]
+    },
+    "cron_d": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100000
+          }
+        }
+      }
+    },
+    "periodic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hourly",
+        "daily",
+        "weekly",
+        "monthly"
+      ],
+      "properties": {
+        "hourly": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string"
+          }
+        },
+        "daily": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string"
+          }
+        },
+        "weekly": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string"
+          }
+        },
+        "monthly": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "user_crontabs": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "timers": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "timer",
+          "activates",
+          "active_state",
+          "description"
+        ],
+        "properties": {
+          "timer": {
+            "type": "string"
+          },
+          "activates": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active_state": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}

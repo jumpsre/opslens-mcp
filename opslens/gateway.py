@@ -1,152 +1,155 @@
+"""Validate, authorize, execute and audit read-only tool calls."""
+
 import asyncio
-import hashlib
-import ipaddress
 import json
 import sqlite3
 import time
-import uuid
-from collections import deque
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
-from .collector import ACTIONS, LIMIT, check, valid
+from . import policy, toolspec
+from .audit import AuditStore
+from .config import Config
+from .executor import Transport, ssh_transport
+from .tools import HANDLERS, ToolContext, ToolError
 
-TOOLS = ("list_hosts", *ACTIONS)
-SCHEMAS = {
-    "get_host_info": ("linux", "uptime_s"),
-    "get_cpu_info": ("cpus", "load1_milli"),
-    "get_memory_info": ("total_kib", "available_kib"),
-    "get_disk_info": ("root_bytes", "available_bytes"),
+TOOLS = tuple(name for name in toolspec.TOOL_SPECS if name in HANDLERS)
+TOOL_TIMEOUT_S = 60
+_MESSAGES = {
+    "INVALID_ARGUMENT": "Invalid tool or arguments.",
+    "DENIED": "Access denied.",
+    "RATE_LIMITED": "Rate limit exceeded.",
+    "UNAVAILABLE": "Host unavailable.",
+    "TIMEOUT": "Tool timed out.",
+    "PERMISSION_DENIED": "Command permission denied.",
+    "UNSUPPORTED": "Required command or data unavailable.",
+    "REDACTION_FAILED": "Redaction failed.",
+    "AUDIT_UNAVAILABLE": "Audit storage unavailable.",
+    "INTERNAL": "Internal error.",
+}
+_UNSUPPORTED_REASONS = {
+    "unit not found": ("Unit not found.", "unit_not_found"),
 }
 
 
-def filter_result(action, response, host):
-    check(type(response) is dict)
-    if action in SCHEMAS:
-        check(set(response) == set(SCHEMAS[action]))
-        check(all(type(i) is int and 0 <= i < 2**64 for i in response.values()))
-    elif action == "get_service_status":
-        check(set(response) == {"state"} and response["state"] in
-              ("active", "inactive", "failed", "activating", "deactivating", "reloading"))
-    else:
-        key = {"list_services": "services", "get_service_config": "upstreams"}.get(action, "endpoints")
-        allowed = host["services" if key == "services" else "endpoints"]
-        check(set(response) == {key} and type(response[key]) is list)
-        check(all(valid(i) and i in allowed for i in response[key]))
-    return response
-
-
-async def ssh(host, action, args):
-    check(action in ACTIONS)
-    address = str(ipaddress.ip_address(host["address"]))
-    port = host.get("port", 22)
-    check(type(port) is int and 0 < port < 65536)
-    cmd = ["/usr/bin/ssh", "-F", "/dev/null", "-T", "-oBatchMode=yes",
-           "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oClearAllForwardings=yes",
-           "-oStrictHostKeyChecking=yes", "-oGlobalKnownHostsFile=/dev/null",
-           "-oUpdateHostKeys=no", "-oConnectTimeout=5", "-oPasswordAuthentication=no",
-           "-oUserKnownHostsFile=" + host["known_hosts"], "-i", host["key"],
-           "-p", str(port), "ai-audit@" + address, action]
-    proc = await asyncio.create_subprocess_exec(*cmd, stdin=-1, stdout=-1, stderr=-3,
-                                                env={"PATH": "/usr/bin:/bin"})
-    try:
-        proc.stdin.write(json.dumps(args).encode())
-        proc.stdin.close()
-        data = bytearray()
-        while chunk := await proc.stdout.read(16384):
-            data.extend(chunk)
-            check(len(data) <= LIMIT)
-        check(await proc.wait() == 0)
-        return json.loads(data)
-    finally:
-        if proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
+def _error(request_id: str, code: str, reason: str | None = None) -> dict:
+    if code not in _MESSAGES:
+        code = "INTERNAL"
+    error: dict[str, Any] = {"code": code, "message": _MESSAGES[code]}
+    if code == "UNAVAILABLE" and reason in ("connect", "auth", "host_key"):
+        error["details"] = {"reason": reason}
+    elif code == "UNSUPPORTED" and reason in _UNSUPPORTED_REASONS:
+        error["message"], public_reason = _UNSUPPORTED_REASONS[reason]
+        error["details"] = {"reason": public_reason}
+    return {"request_id": request_id, "error": error}
 
 
 class Gateway:
-    def __init__(self, cfg, transport=ssh):
-        self.cfg = cfg
+    def __init__(self, config: Config, transport: Transport = ssh_transport,
+                 database: str | None = None) -> None:
+        self.config = config
         self.transport = transport
-        self.slots = asyncio.Semaphore(5)
-        self.calls = {}
-        self.db = sqlite3.connect(cfg["database"], timeout=1)
-        self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS audit(
-          id TEXT, ts REAL, subject TEXT, host TEXT, action TEXT, resource TEXT,
-          policy TEXT, status TEXT, duration_ms INTEGER, bytes INTEGER);
-        CREATE TABLE IF NOT EXISTS evidence(
-          id TEXT PRIMARY KEY, subject TEXT, payload TEXT, digest TEXT);
-        """)
-
-    def log(self, record, status, result=None):
-        raw = json.dumps(result, sort_keys=True) if result else ""
-        check(len(raw) <= LIMIT)
-        with self.db:
-            self.db.execute("INSERT INTO audit VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (*record, status, int((time.time()-record[1])*1000), len(raw)))
-            if raw:
-                self.db.execute("INSERT INTO evidence VALUES(?,?,?,?)",
-                                (record[0], record[2], raw, hashlib.sha256(raw.encode()).hexdigest()))
-
-    async def call(self, subject, action, **args):
-        policy = self.cfg["principals"].get(subject, {})
-        name = args.get("host_id")
-        sid = args.get("service_id")
-        hosts = self.cfg["hosts"]
-        host = hosts.get(name) if valid(name) and name in policy.get("hosts", []) else None
-        service_ok = bool(host and valid(sid) and sid in host["services"])
-        rid = uuid.uuid4().hex
-        record = (rid, time.time(), subject, name if host else None,
-                  action if action in TOOLS else None, sid if service_ok else None, self.cfg["version"])
-        status = "DENIED"
-        result = None
+        self._limiter = policy.RateLimiter(config.calls_per_minute)
+        self._slots = asyncio.Semaphore(config.global_concurrency)
+        self._locks = {name: asyncio.Lock() for name in config.hosts}
+        self.audit: AuditStore | None = None
         try:
-            self.log(record, "START")
-            check(action in TOOLS and action in policy.get("actions", []))
-            check(policy.get("expires", 0) > time.time())
-            calls = self.calls.setdefault(subject, deque())
-            now = time.monotonic()
-            while calls and calls[0] <= now-60:
-                calls.popleft()
-            status = "RATE_LIMIT"
-            check(len(calls) < self.cfg.get("per_minute", 120))
-            calls.append(now)
-            status = "INVALID_ARGUMENT"
-            keys = set() if action == "list_hosts" else {"host_id"}
-            needs_service = action in ("get_service_config", "get_service_status")
-            if needs_service:
-                keys.add("service_id")
-            check(set(args) == keys)
-            status = "DENIED"
-            if action == "list_hosts":
-                data = {"hosts": sorted(set(policy["hosts"]) & hosts.keys())}
-            else:
-                check(host and (not needs_service or service_ok))
-                status = "UNAVAILABLE"
-                async with asyncio.timeout(15), self.slots:
-                    response = await self.transport(host, action, {"service_id": sid} if needs_service else {})
-                status = "REDACTION_FAILED"
-                data = filter_result(action, response, host)
-                if action == "get_host_info":
-                    check(valid(host["domain"]))
-                    data["domain"] = host["domain"]
-            status = "DENIED"
-            check(policy["expires"] > time.time())
-            result = dict(principal=subject, policy=self.cfg["version"], schema_version="0.1", request_id=rid, evidence_id=rid,
-                          source=action, observed_at=datetime.now(timezone.utc).isoformat(),
-                          redacted=True, partial=False, data=data, **args)
-            status = "OK"
-        except sqlite3.Error:
-            return {"error": "AUDIT_UNAVAILABLE"}
+            if database is None:
+                root = Path(config.state_dir)
+                root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                database = str(root / "audit.sqlite")
+            self.audit = AuditStore(database, audit_retention_days=config.audit_retention_days)
+        except (OSError, RuntimeError, sqlite3.Error):
+            self.audit = None
+
+    def close(self) -> None:
+        if self.audit is not None:
+            self.audit.close()
+            self.audit = None
+
+    async def _execute(self, request_id: str, tool: str, ctx: ToolContext) -> dict:
+        try:
+            async with asyncio.timeout(TOOL_TIMEOUT_S):
+                lock = self._locks[ctx.host.host_id] if ctx.host else nullcontext()
+                async with lock, self._slots:
+                    data = await HANDLERS[tool](ctx)
+            result = {
+                "schema_version": "0.2", "request_id": request_id, "evidence_id": "E-" + uuid4().hex[:12],
+                "tool": tool, "observed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "partial": bool(ctx.gaps), "gaps": ctx.gaps, "redactions": ctx.redactions, "data": data,
+            }
+            if ctx.host is not None:
+                result["host_id"] = ctx.host.host_id
+            return result
+        except ToolError as exc:
+            return _error(request_id, exc.code, exc.reason)
         except TimeoutError:
-            status = "TIMEOUT"
-        except Exception:
-            pass
+            return _error(request_id, "TIMEOUT")
+        except (Exception, asyncio.CancelledError):
+            return _error(request_id, "INTERNAL")
+
+    async def call(self, subject: str, tool: str, arguments: Mapping[str, Any]) -> dict:
+        started = time.monotonic()
+        request_id = uuid4().hex
+        ctx = ToolContext(self.config, self.transport, None, {}, ())
+        name = args = host_id = result = None
         try:
-            self.log(record, status, result)
+            name = tool if isinstance(tool, str) and tool in TOOLS else None
+            if name is None or toolspec.validate_arguments(name, arguments):
+                raise ToolError("INVALID_ARGUMENT")
+            args = dict(arguments)
+            ctx.arguments = args
+            if not self._limiter.allow(subject):
+                raise ToolError("RATE_LIMITED")
+            if name != "list_hosts":
+                host = policy.authorize(self.config, args["host_id"], toolspec.TOOL_SPECS[name].group)
+                if host is None or not policy.tool_allowed(host.sensitivity, name):
+                    raise ToolError("DENIED")
+                host_id = host.host_id
+                ctx.host = host
+                ctx.withheld = policy.withhold_fields(host.sensitivity, name)
+        except ToolError as exc:
+            result = _error(request_id, exc.code)
         except Exception:
-            return {"error": "AUDIT_UNAVAILABLE"}
-        return result or {"error": status, "request_id": rid}
+            result = _error(request_id, "INTERNAL")
+
+        audit = self.audit
+        if audit is None:
+            return _error(request_id, "AUDIT_UNAVAILABLE")
+        if args and "label" in args:
+            # Keep the original filter local even when the request was rate limited.
+            try:
+                args = {**args, "label": ctx.redact_text(args["label"])}
+            except ToolError as exc:
+                args = None
+                result = _error(request_id, exc.code)
+        try:
+            await asyncio.to_thread(audit.start, request_id, subject, name, host_id, args, self.config.digest)
+        except (Exception, asyncio.CancelledError):
+            return _error(request_id, "AUDIT_UNAVAILABLE")
+
+        if result is None:
+            result = await self._execute(request_id, tool, ctx)
+        if "error" not in result:
+            try:
+                await asyncio.to_thread(
+                    audit.put_evidence, result["evidence_id"], request_id, host_id,
+                    tool, result["observed_at"], result, self.config.evidence_retention_days,
+                )
+            except (Exception, asyncio.CancelledError):
+                result = _error(request_id, "AUDIT_UNAVAILABLE")
+        try:
+            if "error" in result:
+                status = result["error"]["code"]
+            else:
+                status = "PARTIAL" if result["partial"] else "OK"
+            size = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
+            await asyncio.to_thread(audit.finish, request_id, status, ctx.commands,
+                                    int((time.monotonic() - started) * 1000), size, ctx.redactions)
+        except (Exception, asyncio.CancelledError):
+            return _error(request_id, "AUDIT_UNAVAILABLE")
+        return result

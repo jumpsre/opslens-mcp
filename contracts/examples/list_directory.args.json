@@ -1,0 +1,26 @@
+{
+  "tool": "list_directory",
+  "valid": [
+    {
+      "host_id": "app-01",
+      "path": "/opt/orders/conf"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "path": "/opt/../etc"
+    },
+    {
+      "host_id": "app-01",
+      "path": "-maxdepth"
+    },
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01\n",
+      "path": "/opt/orders/conf"
+    }
+  ]
+}

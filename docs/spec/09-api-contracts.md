@@ -1,7 +1,7 @@
 <!-- ccx-template: 09 | 档位: S M L | 必需（S 档可只描述 CLI/库的公开接口） -->
 # 09 API 与接口契约
 
-- 契约版本：v0.2.1　冻结日期：2026-12-29（M1 范围）
+- 契约版本：v0.3.0　冻结日期：2026-12-29（M1、M2 范围）
 - 校验命令：`python3 contracts/validate.py`
 
 ## 与模板的偏离
@@ -29,7 +29,7 @@
 | 错误体 | `{"request_id", "error": {"code", "message", "details"?}}`，错误码登记在 `contracts/errors.md` |
 | 不完整结果 | `partial=true` 且 `gaps` 非空；二者必须同时成立 |
 | 分页 | M1 不分页。条目数由 `limit` 参数和模式中的 `maxItems` 限定，超出时截断并记 `TRUNCATED`，同时返回 `total_count` |
-| 时间 | RFC 3339 UTC，以 `Z` 结尾 |
+| 时间 | RFC 3339 UTC，以 `Z` 结尾。例外：`get_service_detail.active_since` 在主机只给出时区缩写（如 CST）时为不带时区的主机本地时间 |
 | 标识 | `request_id` 为 32 位十六进制；`evidence_id` 为 `E-` 加 12 位十六进制；`host_id` 匹配 `^[a-z][a-z0-9_-]{0,47}$` |
 | 认证 | stdio 模式无网络认证；主体为操作系统用户，由服务层传入，不来自参数 |
 | 参数校验 | 严格：未知字段拒绝，不做类型转换 |
@@ -52,7 +52,40 @@ M1（已冻结）：
 | `get_service_detail` | `host_id`、`unit` | 单个服务的详情，环境变量只给名称 | 见 13 | 已冻结 |
 | `list_listeners` | `host_id`、`protocol?` | 监听端口及其归属进程 | 见 13 | 已冻结 |
 
-M2、M3 的 20 个工具在 `tools.json` 中以 `planned` 登记了名称和用途，各自里程碑开始时补充模式并冻结（属兼容变更）。
+M2（0.3.0 冻结）：
+
+| 工具 | 参数 | 说明 | 所需权限 |
+|---|---|---|---|
+| `read_config` | `host_id`、`path` | 读配置文件，脱敏，最多 256 KiB | 文件对只读账户可读；路径在 `read_paths` 内 |
+| `list_directory` | `host_id`、`path` | 列目录（不递归），最多 1000 项 | 路径在 `read_paths` 或 `log_paths` 内 |
+| `get_kernel_params` | `host_id` | 31 个固定内核参数、透明大页、文件句柄用量 | 无 |
+| `get_scheduled_tasks` | `host_id` | 系统 cron、cron.d、周期脚本名、有个人 crontab 的用户、systemd 定时器 | 用户 crontab 清单需 sudo 规则 |
+| `read_journal` | `host_id`、`source?`、`unit?`、`since_minutes?`、`priority?`、`max_lines?`、`contains?` | 服务或内核的 journal，脱敏 | `systemd-journal` 组 |
+| `read_log` | `host_id`、`path`、`max_lines?`、`contains?` | 日志文件末尾 1 MiB 内的匹配行，脱敏 | 文件可读（通常需 `adm` 组）；路径在 `log_paths` 内 |
+| `get_process_detail` | `host_id`、`pid` | 单个进程的状态、资源、限制 | 他人进程的打开文件数需 root，取不到为 `null` |
+| `list_connections` | `host_id`、`limit?` | 已建立的 TCP 连接，按出站/入站聚合 | 归属进程需 sudo 规则 |
+| `get_network_config` | `host_id` | 网卡、路由、DNS、hosts | 无 |
+| `get_io_stats` | `host_id` | 各磁盘 I/O（采样） | 无 |
+| `list_containers` | `host_id` | Docker 容器清单 | sudo 规则 |
+
+`get_runtime_info` 已从计划中移除：它只是解析命令行里的 JVM 参数，模型拿到 `get_process_detail` 的命令行后可以自己完成。
+
+M3 的 8 个工具在 `tools.json` 中以 `planned` 登记了名称和用途，M3 开始时补充模式并冻结（属兼容变更）。
+
+敏感级别对 M2 工具的影响：
+
+| 工具 | `standard` | `restricted` | `metadata_only` |
+|---|---|---|---|
+| `get_kernel_params`、`get_io_stats`、`get_network_config` | 完整 | 完整 | 完整 |
+| `list_directory` | 完整 | 完整 | `DENIED` |
+| `list_connections` | 完整 | 完整 | `DENIED` |
+| `read_config` | 完整，内容脱敏 | `content`、`line_count`、`encoding` 为 `null`，记 `WITHHELD_BY_POLICY` | `DENIED` |
+| `get_scheduled_tasks` | 完整，内容脱敏 | 各 `content` 为 `null`，记 `WITHHELD_BY_POLICY` | `DENIED` |
+| `get_process_detail` | 完整，`cmdline` 脱敏 | `cmdline` 为 `null`，记 `WITHHELD_BY_POLICY` | `DENIED` |
+| `list_containers` | 完整，`command` 脱敏 | `command` 为 `null`，记 `WITHHELD_BY_POLICY` | `DENIED` |
+| `read_journal`、`read_log` | 完整，脱敏 | `DENIED` | `DENIED` |
+
+文件与日志类工具另受路径策略约束，见 `contracts/catalog.md` 的"路径策略"。
 
 敏感级别对 M1 工具的影响：
 
@@ -76,3 +109,5 @@ M2、M3 的 20 个工具在 `tools.json` 中以 `planned` 登记了名称和用�
 | 0.1 | — | 初版（`docs/05-contract.md`）：10 个工具，返回预登记别名 | — | — |
 | 0.2.0 | 2026-12-29 | 重新设计：统一信封、错误与缺口码、M1 的 8 个工具、命令目录、配置与内部接口 | 是（相对初版；初版未发布，无迁移对象） | 用户，2026-12-29 |
 | 0.2.1 | 2026-12-29 | 任务拆解时补充：`opslens.toolspec`、`opslens.server.run` 内部接口；`check-host` 用的 4 条非特权检查命令 | 否 | Claude（兼容新增，无新增 sudo 命令） |
+| 0.2.2 | 2026-12-29 | 第一波审核用真实输出验证后的修正：`ps` 列表去掉定宽程序名列并新增 `proc.comm`；参数正则按 ECMA 语义（结尾 `$` 不放过换行）；脱敏键名规范化、补充键名与按程序启用的短选项；`active_since` 的时区说明 | 否（收紧了参数校验，但被拒的只有带结尾换行的值） | Claude（无新增 sudo 命令） |
+| 0.3.0 | 2026-12-29 | M2：冻结 11 个工具；命令目录新增 M2 命令表与路径策略；占位符可嵌入参数；错误原因白名单；文本脱敏规则扩充；移除计划中的 `get_runtime_info`；修订审计主体来源、`labels` 键校验、解析异常统一。**新增 3 条 sudo 命令**：`ss -H -tnp state established`、`find /var/spool/cron -type f`、`docker ps -a --no-trunc --format json` | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |

@@ -1,0 +1,4 @@
+sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+/dev/mapper/rl-root / xfs rw,relatime,attr2,inode64,logbufs=8,noquota 0 0
+tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
+/dev/vdb1 /data xfs rw,relatime 0 0

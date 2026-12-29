@@ -1,94 +1,118 @@
+"""Local command-line interface for OpsLens."""
+
 import argparse
 import asyncio
 import json
 import os
+import sqlite3
+import sys
+from contextlib import closing
+from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
-from .collector import check, read_json, valid
-from .gateway import Gateway, TOOLS
-from .report import demo_gateway, render, snapshot
+from opslens.checkhost import check_host
+from opslens.config import Config, ConfigError, load
 
 
-def load(path):
-    cfg = read_json(os.path.abspath(path))
-    check(cfg["version"] != "demo" and os.path.isabs(cfg["database"]))
-    for name, host in cfg["hosts"].items():
-        check(all(valid(s) for s in [name, host["domain"], *host["services"], *host["endpoints"]]))
-        check(all(os.path.isabs(host[k]) for k in ("key", "known_hosts")))
-    for name, p in cfg["principals"].items():
-        check(valid(name) and set(p["hosts"]) <= cfg["hosts"].keys())
-        check(set(p["actions"]) <= set(TOOLS))
-    return Gateway(cfg)
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="opslens")
+    parser.add_argument("--config")
+    commands = parser.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser("serve", help="Run the stdio MCP service")
+    check = commands.add_parser("check-host", help="Check a configured host")
+    check.add_argument("host_id")
+    audit = commands.add_parser("audit", help="List matching audit events")
+    audit.add_argument("--since", type=datetime.fromisoformat, metavar="ISO8601")
+    audit.add_argument("--host", metavar="HOST_ID")
+    for command in (serve, check, audit):
+        command.add_argument("--config", default=argparse.SUPPRESS)
+    for command in (check, audit):
+        command.add_argument("--json", action="store_true")
+    return parser
 
 
-async def remote_capture(url, ca, service):
-    import ssl
-    from urllib.parse import urlsplit
-
-    import httpx
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamable_http_client
-
-    parts = urlsplit(url)
-    check(parts.scheme == "https" and parts.hostname and not parts.username)
-    token = os.environ["OPSLENS_TOKEN"]
-    headers = {"Authorization": "Bearer " + token}
-    async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(ca)),
-                                 trust_env=False, headers=headers, timeout=30) as http:
-        async with streamable_http_client(url, http_client=http) as (reader, writer, _):
-            async with ClientSession(reader, writer) as session:
-                await session.initialize()
-
-                class Remote:
-                    cfg = {"version": parts.netloc}
-
-                    async def call(self, subject, action, **kwargs):
-                        result = await session.call_tool(action, kwargs)
-                        check(not result.isError and isinstance(result.structuredContent, dict))
-                        return result.structuredContent
-
-                return await snapshot(Remote(), "remote", service)
+def _serve(config: Config) -> int:
+    try:
+        from opslens.server import run
+    except ImportError:
+        print("Cannot load MCP service. Please install opslens-mcp with its mcp dependency.", file=sys.stderr)
+        return 2
+    run(config)
+    return 0
 
 
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser()
-    commands = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("demo", "serve", "capture", "report"):
-        p = commands.add_parser(name)
-        p.add_argument("file", type=str if name == "capture" else Path)
-        if name == "serve":
-            p.add_argument("--cert", required=True)
-            p.add_argument("--key", required=True)
-            p.add_argument("--bind", default="127.0.0.1")
-            p.add_argument("--port", type=int, default=8443)
-        elif name == "capture":
-            p.add_argument("--ca", required=True)
-            p.add_argument("service")
-        elif name == "report":
-            p.add_argument("--previous", type=Path)
-        else:
-            p.add_argument("--stdio", action="store_true")
-    args = parser.parse_args()
-    if args.cmd == "report":
-        before = json.loads(args.previous.read_text()) if args.previous else None
-        print(render(json.loads(args.file.read_text()), before))
+def _print_events(events: sqlite3.Cursor, as_json: bool) -> None:
+    if as_json:
+        print("[", end="")
+        for index, event in enumerate(events):
+            if index:
+                print(",", end="")
+            print(json.dumps(dict(event)), end="")
+        print("]")
         return
-    if args.cmd == "demo":
-        gw = demo_gateway(json.loads(args.file.read_text()))
-        if not args.stdio:
-            print(json.dumps(asyncio.run(snapshot(gw, "demo", "orders")), indent=2))
-            return
-        from .server import build
-        build(gw, demo=True).run()
-    elif args.cmd == "capture":
-        print(json.dumps(asyncio.run(remote_capture(args.file, args.ca, args.service)), indent=2))
+    columns = ("phase", "subject", "host_id", "tool", "status", "request_id")
+    print("time_utc", *columns, sep="\t")
+    for event in events:
+        timestamp = datetime.fromtimestamp(event["ts"], timezone.utc).isoformat()
+        print(timestamp, *(event[key] or "-" for key in columns), sep="\t")
+
+
+def _audit(config: Config, args: argparse.Namespace) -> int:
+    path = Path(config.state_dir) / "audit.sqlite"
+    query = """SELECT seq, request_id, phase, ts, subject, tool, host_id, arguments, status,
+                      commands, duration_ms, bytes_out, redactions, config_digest
+               FROM audit_event WHERE 1"""
+    params = []
+    if args.host is not None:
+        query += " AND host_id = ?"
+        params.append(args.host)
+    if args.since is not None:
+        since = args.since
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
+        query += " AND ts >= ?"
+        params.append(since.timestamp())
+    query += " ORDER BY ts, seq"
+    try:
+        if path.is_symlink():
+            raise OSError("Invalid audit file")
+        if not path.exists():
+            print("[]" if args.json else "No audit events.")
+            return 0
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            _print_events(db.execute(query, params), args.json)
+    except (OSError, sqlite3.Error, ValueError, OverflowError):
+        print("Cannot read audit database.", file=sys.stderr)
+        return 2
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code)
+    path = args.config or os.environ.get("OPSLENS_CONFIG") or "~/.config/opslens/config.toml"
+    try:
+        config = load(path)
+        if args.command == "serve":
+            return _serve(config)
+        if args.command == "audit":
+            return _audit(config, args)
+        checks = asyncio.run(check_host(config, args.host_id))
+    except ConfigError as exc:
+        message = " ".join(str(exc).splitlines())
+        print(f"opslens: {message}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps([asdict(check) for check in checks]))
     else:
-        import uvicorn
-        from .server import build
-        uvicorn.run(build(load(args.file)), host=args.bind, port=args.port, ssl_certfile=args.cert,
-                    ssl_keyfile=args.key, proxy_headers=False, access_log=False)
+        for check in checks:
+            print(f"{check.name:<12} {check.status:<4}  {check.detail}")
+    return int(any(check.status == "FAIL" for check in checks))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

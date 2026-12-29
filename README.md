@@ -1,39 +1,83 @@
 # OpsLens MCP
 
-面向 Linux 多主机环境的只读巡检与应用架构评估项目。让 AI 沿着应用依赖继续查询，在隔离工作区生成有证据的架构图、风险清单和整改方案。
+让大模型以**只读账户**检查你管理的 Linux 服务器：核对部署材料、巡检、排查、安全检查。模型只能调用一组审核过的只读工具，SSH 凭据不经过模型，每次读取都有审计记录和证据编号。
 
-**v0.1 试点版** · Python 3.11+。包含 10 个只读 MCP 工具、Linux 采集器、HTTPS 网关、SQLite 审计和双中心架构报告。生产接入前须独立完成隔离与授权验收。
+**状态：v0.2 开发中，M1 已完成。** 目前可用于场景 1（核对部署材料）和场景 3 的基础巡检。尚未发布，尚未在生产环境验收。
 
-## 先看一份报告
+## 它解决什么问题
 
-在项目根目录运行，使用模拟数据，无需密钥、联网或安装依赖。
+| 场景 | 说明 | 状态 |
+|---|---|---|
+| 1 核对部署材料 | 研发给的 4A 架构或部署文档，与服务器上实际运行的服务、监听的端口是否一致 | M1 可用 |
+| 2 交维整改 | 针对交维问题检查部署环境，给研发出整改方案 | M2 |
+| 3 日常巡检 | 资源利用率、磁盘、失败的服务、关键进程 | M1 可用（集群状态、访问情况在 M3） |
+| 4 故障排查 | 只读查看日志、进程、配置 | M2 |
+| 5 安全检查 | 账户、sudo、sshd、防火墙、补丁 | M3 |
+
+## 只读是怎么保证的
+
+不依赖模型"听话"，而是三层硬约束：
+
+1. **工具面没有写动作。** 没有执行任意命令的入口，模型不能提供主机地址、用户名或命令文本，只能给 `host_id` 和类型化参数。
+2. **命令目录是固定的。** 能在目标机上执行的全部命令列在 [contracts/catalog.md](contracts/catalog.md)，每条都是写死的参数数组，不含管道和重定向。实现与这份清单的一致性由测试强制。
+3. **目标机账户本身没有写权限。** 一个无特权的专用账户；唯一的 sudo 规则是 `ss -H -lntup`（用于把端口归属到进程），见 [deploy/sudoers.d/opslens-ro](deploy/sudoers.d/opslens-ro)。
+
+目标机上不安装任何组件，不常驻进程，不开端口。
+
+## 快速开始
+
+1. **目标机接入**（管理员）：建账户、下发公钥、放置 sudoers。见 [docs/onboarding.md](docs/onboarding.md)。
+2. **安装并接入 MCP 客户端**（运维工作站）：见 [docs/client-setup.md](docs/client-setup.md)。
 
 ```bash
-python3 -m opslens.cli demo examples/demo.json > snapshot.json
-python3 -m opslens.cli report snapshot.json
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/opslens check-host app-01      # 接入检查
+.venv/bin/opslens serve                  # 由 MCP 客户端以 stdio 拉起，通常不手工运行
+.venv/bin/opslens audit --since 2026-01-01
 ```
 
-[安装与客户端接入](docs/10-runbook.md) · [网关示例](examples/gateway.json) · [目标机示例](examples/collector.json) · [架构评估 Skill](skills/architecture-review/SKILL.md)
+## 工具
 
-## 从一个问题开始
+| 工具 | 用途 |
+|---|---|
+| `list_hosts` | 授权主机清单及标签，不连接主机 |
+| `get_host_facts` | 发行版、内核、运行时长、虚拟化、时间同步、网卡地址 |
+| `get_resource_usage` | CPU（采样）、负载、内存、交换 |
+| `get_disk_usage` | 全部真实文件系统的空间与 inode |
+| `list_processes` | 进程列表，命令行中的口令被遮盖 |
+| `list_services` | systemd 服务状态与是否开机自启 |
+| `get_service_detail` | 单个服务的启动命令、运行账户、重启策略、限制；环境变量只给名称 |
+| `list_listeners` | 监听端口及其所属进程、用户、systemd 单元 |
 
-两台应用节点是否能在任一机房故障后继续提供服务？先核对入口流量分配和应用配置，再核对实际连接、物理故障域、数据库切换记录与恢复演练。缺少证据时明确写出未知项。
+每个结果都带 `evidence_id`、采集时间，以及 `partial` 和 `gaps`（没取到什么、为什么）。契约见 [contracts/](contracts/tools.json)。
 
-| 阅读目的 | 文档 |
-| --- | --- |
-| 确认需求和技术选型 | [范围与决策](docs/01-scope.md) |
-| 理解各组件的职责 | [总体架构与权限](docs/02-architecture.md) |
-| 搭建独立分析环境 | [VMware 与 Ubuntu 隔离部署](docs/03-isolation.md) |
-| 约束生产访问 | [目标主机只读控制](docs/04-enforcement.md) |
-| 实现服务端 | [MCP 接口契约](docs/05-contract.md) |
-| 组织分析任务 | [Skills 与采集流程](docs/06-skills.md) |
-| 评估业务系统 | [4A 架构与评分](docs/07-assessment.md) |
-| 编写交付物 | [示例报告与模板](docs/08-report.md) |
-| 制定迭代与上线计划 | [里程碑和验收](docs/09-acceptance.md) |
+## Skills
 
-## 核心约束
+[skills/](skills/) 下是给模型的分析流程，告诉它按什么顺序取证、怎么对照、报告怎么写：
 
-- 模型只选择已授权的目标与查询动作。生产凭据保留在网关。
-- 目标机独立核验动作。模型提示、工具注解和界面隐藏均不能代替权限控制。
-- 原始配置留在源端，输出允许字段。报告在分析区生成，变更另走人工流程。
-- 不向仓库提交现场采集数据、私钥、令牌、真实资产清单或客户报告。
+- [deployment-verification](skills/deployment-verification/SKILL.md)：部署材料核对
+- [routine-inspection](skills/routine-inspection/SKILL.md)：日常巡检
+
+## 当前限制
+
+- **脱敏是尽力而为。** 命令行中的口令按模式遮盖，无法保证识别所有写法。工具结果会进入你的 MCP 客户端所用的大模型；敏感主机请设为 `sensitivity = "restricted"`（不返回命令行）或 `"metadata_only"`。
+- **只在 Ubuntu 24.04 上用真实输出验证过。** CentOS 7、RHEL 8/9 系的解析基于合成样例，未在真机验证。
+- **sudo 成功的路径未在真机验证。** 开发机没有免密 sudo 规则；`check-host` 对 `sudo -l` 输出的解析同样未在真实目标机验证（解析失败会判为不通过）。
+- **看不到出站连接和日志。** 依赖关系、配置内容、日志在 M2。
+- **不能确认集群状态。** M3。
+- **协议层的畸形请求不入审计。** 参数不是对象、工具名不是字符串这类请求由 MCP SDK 直接拒绝，到不了审计；它们不会执行任何命令。
+- **被中断的调用在审计中只有 START 没有 END。** 客户端取消或断开时如此，表示该调用未完成。
+- 目标机须是使用 systemd 的 Linux，且工作站能直连其 SSH 端口。
+
+## 文档
+
+| 想了解 | 看这里 |
+|---|---|
+| 设计与决策 | [docs/spec/01-overview.md](docs/spec/01-overview.md) |
+| 架构 | [docs/spec/06-architecture.md](docs/spec/06-architecture.md) |
+| 安全模型与残余风险 | [docs/spec/12-security.md](docs/spec/12-security.md) |
+| 工具契约与错误码 | [docs/spec/09-api-contracts.md](docs/spec/09-api-contracts.md)、[contracts/errors.md](contracts/errors.md) |
+| 里程碑 | [docs/spec/13-milestones.md](docs/spec/13-milestones.md) |
+| 开发与测试命令 | [docs/spec/16-build-ci-release.md](docs/spec/16-build-ci-release.md) |
+
+`docs/01-scope.md` 至 `docs/10-runbook.md` 是 v0.1 的设计文档，已被 `docs/spec/` 取代，保留作参考。

@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opslens-mcp"
-version = "0.1.0"
+version = "0.2.0.dev0"
+description = "Read-only server inspection over SSH, exposed as MCP tools"
 requires-python = ">=3.11"
-dependencies = ["mcp==1.29.0", "uvicorn>=0.31,<1"]
+dependencies = ["mcp==1.30.0"]
 
 [project.scripts]
 opslens = "opslens.cli:main"
 
-[tool.setuptools]
-packages = ["opslens"]
+[tool.setuptools.packages.find]
+include = ["opslens*"]

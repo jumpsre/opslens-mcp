@@ -1,0 +1,47 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_connections",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "attribution": "full",
+    "total_connections": 27,
+    "outbound": [
+      {
+        "remote_address": "192.0.2.40",
+        "remote_port": 3306,
+        "pid": 2314,
+        "process": "java",
+        "count": 10
+      },
+      {
+        "remote_address": "192.0.2.50",
+        "remote_port": 6379,
+        "pid": 2314,
+        "process": "java",
+        "count": 4
+      }
+    ],
+    "inbound": [
+      {
+        "local_port": 8080,
+        "remote_address": "192.0.2.5",
+        "pid": 2314,
+        "process": "java",
+        "count": 12
+      },
+      {
+        "local_port": 22,
+        "remote_address": "192.0.2.200",
+        "pid": 30112,
+        "process": "sshd",
+        "count": 1
+      }
+    ]
+  }
+}

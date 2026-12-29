@@ -1,0 +1,3 @@
+udp UNCONN 0 0     127.0.0.53%lo:53  0.0.0.0:* users:(("example",pid=2314,fd=12))
+tcp LISTEN 0 4096              *:80        *:*
+tcp LISTEN 0 4096        0.0.0.0:22  0.0.0.0:*

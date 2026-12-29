@@ -38,6 +38,14 @@
     {
       "host_id": "app-01",
       "unit": "--help.service"
+    },
+    {
+      "host_id": "app-01\n",
+      "unit": "orders.service"
+    },
+    {
+      "host_id": "app-01",
+      "unit": "orders.service\n"
     }
   ]
 }

@@ -1,0 +1,4 @@
+192.0.2.1 - - [03/Feb/2026:12:00:02 +0000] "GET /items?id=2 HTTP/1.1" 200 15 "-" "Example/1.0"
+2001:db8::2 - - [03/Feb/2026:12:00:38 +0000] "GET / HTTP/2.0" 302 0 "https://example.internal/" "Example Mobile"
+192.0.2.1 - - [03/Feb/2026:12:01:00 +0000] "POST /items?id=3 HTTP/1.1" 503 10 "-" "Example/1.0"
+192.0.2.1 - - [03/Feb/2026:12:02:12 +0000] "get /items HTTP/1.1" 404 5 "-" "Example/1.0"

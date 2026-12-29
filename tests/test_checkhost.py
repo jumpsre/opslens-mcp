@@ -103,10 +103,11 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_sudo(self):
         for listing in (result(), result("", 1, "sudo: a password is required"),
                         result("User reader is not allowed to run sudo on node.", 1)):
-            fake = FakeTransport()
-            fake.responses["check.sudo_list"] = listing
-            checks = await check_host(inventory(), "node", fake)
-            self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "WARN")
+            for enabled, expected in ((True, "WARN"), (False, "PASS")):
+                fake = FakeTransport()
+                fake.responses["check.sudo_list"] = listing
+                checks = await check_host(inventory(enabled), "node", fake)
+                self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), expected)
 
     async def test_disabled_sudo(self):
         fake = FakeTransport()
@@ -114,10 +115,11 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fake.argv, [catalog.render("host.uname"),
                                      catalog.render("check.passwd", user="reader"),
                                      catalog.render("check.groups"),
-                                     catalog.render("check.home", home="/home/reader")])
+                                     catalog.render("check.home", home="/home/reader"),
+                                     catalog.render("check.sudo_list")])
         self.assertFalse(any(kwargs["sudo"] for _, _, kwargs in fake.calls))
         self.assertEqual([c.name for c in checks if c.name.startswith("sudo-")], ["sudo-rules"])
-        self.assertIn("disabled", next(c.detail for c in checks if c.name == "sudo-rules"))
+        self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
 
     async def test_independent_sudo_denials(self):
         for key, name, tool in (
@@ -175,6 +177,7 @@ class CheckExitTests(unittest.TestCase):
         cases += [("check.sudo_list", "sudo-rules", rule) for rule in (
             "(ALL) ALL\nUser reader may run the following commands on node:\n"
             + sudo_rule("/bin/ss -H -lntup"),
+            sudo_rule("ALL"),
             "(ALL) ALL", "(ALL : ALL) ALL", sudo_rule("ALL", run_as=""), sudo_rule("/bin/EXAMPLE"),
             "(root) /bin/ss -H -lntup", "(root) NOPASSWD", sudo_rule(""),
             sudo_rule("/bin/ss -H -lntup") + "\n    " + sudo_rule("/usr/bin/docker inspect x"),
@@ -184,13 +187,14 @@ class CheckExitTests(unittest.TestCase):
             sudo_rule("/bin/ss -H -lntup, /bin/EXAMPLE"), sudo_rule("/bin/ss *"),
         )]
         for key, name, value in cases:
-            with self.subTest(value=value):
-                fake = FakeTransport()
-                fake.responses[key] = result(value)
-                out = StringIO()
-                with patch.object(cli, "load", return_value=inventory()), redirect_stdout(out), \
-                        patch.object(cli, "check_host", partial(check_host, transport=fake)):
-                    self.assertEqual(cli.main(["check-host", "node", "--json"]), 1)
-                self.assertNotIn("EXAMPLE", out.getvalue())
-                self.assertEqual([c["name"] for c in json.loads(out.getvalue()) if c["status"] == "FAIL"],
-                                 [name])
+            for enabled in (True, False):
+                with self.subTest(value=value, sudo=enabled):
+                    fake = FakeTransport()
+                    fake.responses[key] = result(value)
+                    out = StringIO()
+                    with patch.object(cli, "load", return_value=inventory(enabled)), redirect_stdout(out), \
+                            patch.object(cli, "check_host", partial(check_host, transport=fake)):
+                        self.assertEqual(cli.main(["check-host", "node", "--json"]), 1)
+                    self.assertNotIn("EXAMPLE", out.getvalue())
+                    self.assertEqual([c["name"] for c in json.loads(out.getvalue()) if c["status"] == "FAIL"],
+                                     [name])

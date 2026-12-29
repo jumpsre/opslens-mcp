@@ -109,8 +109,8 @@ def _sudo_access(name: str, tool: str, result: ExecResult) -> Check:
     return Check(name, "PASS", f"Sudo available for {tool}")
 
 
-def _sudo_rules(result: ExecResult) -> Check:
-    missing = Check("sudo-rules", "WARN", "Sudo not configured")
+def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
+    missing = Check("sudo-rules", "WARN" if enabled else "PASS", "Sudo not configured")
     unsafe = Check("sudo-rules", "FAIL", "Sudo rule outside approved catalog")
     listing = result.stdout.strip()
     if result.truncated or result.timed_out or result.failure:
@@ -173,11 +173,10 @@ async def check_host(config: Config, host_id: str, transport: Transport = ssh_tr
         checks.append(_permissions(await run("check.home", home=home)))
     else:
         checks.append(Check("home", "FAIL", "Home directory unavailable"))
+    # Audit account privileges even when privileged queries are disabled.
+    checks.append(_sudo_rules(await run("check.sudo_list"), host.sudo))
     if host.sudo:
-        checks.append(_sudo_rules(await run("check.sudo_list")))
         for key, name, tool in _SUDO_CHECKS:
             checks.append(_sudo_access(name, tool, await run(key)))
-    else:
-        checks.append(Check("sudo-rules", "PASS", "Sudo disabled in configuration, rules not checked"))
     checks.append(_log_groups(groups))
     return checks

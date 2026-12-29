@@ -26,8 +26,8 @@ class FakeTransport:
     def __init__(self) -> None:
         template = Path(__file__).resolve().parents[1] / "deploy" / "sudoers.d" / "opslens-ro"
         lines = template.read_text(encoding="utf-8").splitlines()
-        grant = next(line for line in lines if line.startswith("opslens-ro ALL="))
-        wrapped = grant.partition("=")[2].replace(", ", ",\n        ")
+        grants = [line.partition("=")[2] for line in lines if line.startswith("opslens-ro ALL=")]
+        wrapped = "\n    ".join(grants).replace(", ", ",\n        ")
         self.responses = {
             "host.uname": result("Linux EXAMPLE"),
             "check.passwd": result("reader:x:123:123::/home/reader:/bin/bash\n"),
@@ -39,12 +39,17 @@ class FakeTransport:
                 f"    {wrapped}\n"
             ),
             "net.listen_sudo": result("EXAMPLE"),
+            "net.conn_sudo": result("EXAMPLE"),
+            "cron.users_sudo": result("EXAMPLE"),
+            "ctr.docker_sudo": result("EXAMPLE"),
         }
         params = {"check.passwd": {"user": "reader"}, "check.home": {"home": "/home/reader"}}
         self.ids = {catalog.render(key, **params.get(key, {})): key for key in self.responses}
         self.calls = []
+        self.argv = []
 
     async def __call__(self, host, argv, **kwargs) -> ExecResult:
+        self.argv.append(tuple(argv))
         key = self.ids[tuple(argv)]
         self.calls.append((key, host, kwargs))
         return self.responses[key]
@@ -56,8 +61,9 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         config = inventory()
         checks = await check_host(config, "node", fake)
         self.assertEqual([item.name for item in checks],
-                         ["connect", "account", "groups", "home", "sudo-rules", "sudo-ss"])
-        self.assertEqual([item.status for item in checks], ["PASS"] * 6)
+                         ["connect", "account", "groups", "home", "sudo-rules", "sudo-listeners",
+                          "sudo-connections", "sudo-crontabs", "sudo-docker", "log-groups"])
+        self.assertEqual([item.status for item in checks], ["PASS"] * 10)
         self.assertNotIn("EXAMPLE", repr(checks))
         self.assertEqual([call[0] for call in fake.calls], list(fake.responses))
         for key, host, kwargs in fake.calls:
@@ -95,17 +101,68 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("FAIL", [item.status for item in checks])
 
     async def test_missing_sudo(self):
-        for enabled in (True, False):
-            for listing in (result(), result("", 1, "sudo: a password is required"),
-                            result("User reader is not allowed to run sudo on node.", 1)):
+        for listing in (result(), result("", 1, "sudo: a password is required"),
+                        result("User reader is not allowed to run sudo on node.", 1)):
+            for enabled, expected in ((True, "WARN"), (False, "PASS")):
                 fake = FakeTransport()
                 fake.responses["check.sudo_list"] = listing
-                fake.responses["net.listen_sudo"] = result("", 1, "not allowed")
                 checks = await check_host(inventory(enabled), "node", fake)
-                statuses = {item.name: item.status for item in checks}
-                self.assertEqual(statuses["sudo-rules"], "WARN" if enabled else "PASS")
-                self.assertEqual(statuses.get("sudo-ss"), "WARN" if enabled else None)
-                self.assertEqual(len(fake.calls), 6 if enabled else 5)
+                self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), expected)
+
+    async def test_disabled_sudo(self):
+        fake = FakeTransport()
+        checks = await check_host(inventory(False), "node", fake)
+        self.assertEqual(fake.argv, [catalog.render("host.uname"),
+                                     catalog.render("check.passwd", user="reader"),
+                                     catalog.render("check.groups"),
+                                     catalog.render("check.home", home="/home/reader"),
+                                     catalog.render("check.sudo_list")])
+        self.assertFalse(any(kwargs["sudo"] for _, _, kwargs in fake.calls))
+        self.assertEqual([c.name for c in checks if c.name.startswith("sudo-")], ["sudo-rules"])
+        self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
+
+    async def test_independent_sudo_denials(self):
+        for key, name, tool in (
+            ("net.listen_sudo", "sudo-listeners", "list_listeners"),
+            ("net.conn_sudo", "sudo-connections", "list_connections"),
+            ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
+            ("ctr.docker_sudo", "sudo-docker", "list_containers"),
+        ):
+            with self.subTest(key=key):
+                fake = FakeTransport()
+                fake.responses[key] = result("", 1, "EXAMPLE not allowed")
+                checks = await check_host(inventory(), "node", fake)
+                self.assertEqual([(c.name, c.status) for c in checks if c.status != "PASS"],
+                                 [(name, "WARN")])
+                self.assertIn(tool, next(c.detail for c in checks if c.name == name))
+                self.assertNotIn("EXAMPLE", repr(checks))
+
+    async def test_docker_missing_and_incomplete(self):
+        for truncated, expected in ((False, "PASS"), (True, "FAIL")):
+            fake = FakeTransport()
+            fake.responses["ctr.docker_sudo"] = ExecResult(127, b"", b"EXAMPLE", truncated, False, None)
+            checks = await check_host(inventory(), "node", fake)
+            docker = next(c for c in checks if c.name == "sudo-docker")
+            self.assertEqual(docker.status, expected)
+            if not truncated:
+                self.assertIn("not installed", docker.detail)
+            self.assertNotIn("EXAMPLE", repr(checks))
+
+    async def test_log_groups(self):
+        for groups, journal, adm in (("adm systemd-journal", True, True), ("adm", False, True),
+                                     ("systemd-journal", True, False), ("adm2 journal", False, False)):
+            with self.subTest(groups=groups):
+                fake = FakeTransport()
+                fake.responses["check.groups"] = result("EXAMPLE " + groups)
+                checks = {c.name: c for c in await check_host(inventory(), "node", fake)}
+                self.assertEqual(checks["groups"].status, "PASS")
+                logs = checks["log-groups"]
+                self.assertEqual(logs.status, "PASS" if journal and adm else "WARN")
+                self.assertEqual("read_journal" in logs.detail, not journal)
+                self.assertEqual("/var/log" in logs.detail, not adm)
+                self.assertEqual("RHEL" in logs.detail, not adm)
+                self.assertNotIn("EXAMPLE", repr(checks))
+                self.assertEqual(fake.argv.count(catalog.render("check.groups")), 1)
 
 
 def sudo_rule(commands: str, run_as: str = "(root)") -> str:
@@ -120,18 +177,24 @@ class CheckExitTests(unittest.TestCase):
         cases += [("check.sudo_list", "sudo-rules", rule) for rule in (
             "(ALL) ALL\nUser reader may run the following commands on node:\n"
             + sudo_rule("/bin/ss -H -lntup"),
+            sudo_rule("ALL"),
             "(ALL) ALL", "(ALL : ALL) ALL", sudo_rule("ALL", run_as=""), sudo_rule("/bin/EXAMPLE"),
             "(root) /bin/ss -H -lntup", "(root) NOPASSWD", sudo_rule(""),
+            sudo_rule("/bin/ss -H -lntup") + "\n    " + sudo_rule("/usr/bin/docker inspect x"),
+            sudo_rule("/usr/bin/find / -name x"), sudo_rule("/sbin/find /var/spool/cron -type f"),
+            sudo_rule("/usr/sbin/docker ps -a --no-trunc --format json"),
+            sudo_rule("/usr/local/bin/ss -H -tnp state established"),
             sudo_rule("/bin/ss -H -lntup, /bin/EXAMPLE"), sudo_rule("/bin/ss *"),
         )]
         for key, name, value in cases:
-            with self.subTest(value=value):
-                fake = FakeTransport()
-                fake.responses[key] = result(value)
-                out = StringIO()
-                with patch.object(cli, "load", return_value=inventory()), redirect_stdout(out), \
-                        patch.object(cli, "check_host", partial(check_host, transport=fake)):
-                    self.assertEqual(cli.main(["check-host", "node", "--json"]), 1)
-                self.assertNotIn("EXAMPLE", out.getvalue())
-                self.assertEqual([c["name"] for c in json.loads(out.getvalue()) if c["status"] == "FAIL"],
-                                 [name])
+            for enabled in (True, False):
+                with self.subTest(value=value, sudo=enabled):
+                    fake = FakeTransport()
+                    fake.responses[key] = result(value)
+                    out = StringIO()
+                    with patch.object(cli, "load", return_value=inventory(enabled)), redirect_stdout(out), \
+                            patch.object(cli, "check_host", partial(check_host, transport=fake)):
+                        self.assertEqual(cli.main(["check-host", "node", "--json"]), 1)
+                    self.assertNotIn("EXAMPLE", out.getvalue())
+                    self.assertEqual([c["name"] for c in json.loads(out.getvalue()) if c["status"] == "FAIL"],
+                                     [name])

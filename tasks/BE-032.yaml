@@ -1,0 +1,79 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-032
+title: M2 收尾整理：同步工具说明并修三处审核遗留
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: low
+depends_on: [CT-004]
+contracts: [contracts/tools.json, contracts/catalog.md]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  M2 审核中记录的四处小问题，一并处理。每处都要有测试。
+  1. opslens/toolspec.py：契约 0.3.2 修改了 read_config 的 description，同步 TOOL_SPECS（tests/test_toolspec.py 的"与 tools.json 完全相等"
+     测试目前因此失败，同步后通过）。
+  2. opslens/tools/files.py：是否在解码前去掉不完整的行，目前只看 file.stat 报告的大小是否超过上限。日志文件会在 stat 与 tail 之间增长：
+     若增长后越过 1 MiB，tail 的输出从多字节字符中间开始却没有被处理，会被误判为二进制。改为：stat 的大小超过上限，
+     **或者实际读到的字节数达到上限**（file.tail 为 1048576，file.head 为 262144）时，都执行 textio.strip_partial_lines；
+     truncated 字段同样按这个条件为真。测试：stat 报告 1048000 字节而假 Transport 返回恰好 1048576 字节且从多字节字符中间开始的中文日志，
+     应能读出、encoding 为 utf-8、truncated 为真。
+  3. opslens/parsers/containers.py 与 opslens/tools/containers.py：parse_docker_ps 目前把 command、ports 截到 2048 个字符，
+     工具层为了避免截断切开凭据又回头重新解析原始行（_parse_inventory、_at_limit）。把截断移出解析器：解析器返回完整字段，
+     工具层先脱敏再截断到 2048，删除 _parse_inventory 与 _at_limit 的回读逻辑。测试：一个 command 超过 2048 且口令位于第 2040 个字符附近的容器，
+     返回值中没有口令原文且长度不超过 2048。
+  4. opslens/parsers/netconfig.py：merge_interfaces 得到的 lo 接口地址列表为空，因为 M1 的 host.parse_addresses 过滤了 lo。
+     不要改 parse_addresses 的行为（get_host_facts 依赖它不返回 lo）。给 opslens/parsers/host.py 的 parse_addresses 增加关键字参数
+     include_loopback: bool = False，opslens/tools/netconfig.py 调用时传 True，使 get_network_config 的 lo 带上 127.0.0.1 与 ::1。
+acceptance:
+  - TOOL_SPECS 与 tools.json 的 frozen 工具完全一致
+  - 文件在 stat 之后增长越过上限的中文日志能正确读出
+  - 容器的长启动命令先脱敏再截断，回读逻辑已删除
+  - get_network_config 的 lo 接口带回环地址，get_host_facts 的 addresses 仍不含 lo
+  - 既有测试全部通过
+scope:
+  allow:
+    - opslens/toolspec.py
+    - opslens/tools/files.py
+    - opslens/tools/containers.py
+    - opslens/tools/netconfig.py
+    - opslens/parsers/containers.py
+    - opslens/parsers/netconfig.py
+    - opslens/parsers/host.py
+    - tests/test_toolspec.py
+    - tests/test_tools_files.py
+    - tests/test_tools_containers.py
+    - tests/test_tools_netconfig.py
+    - tests/test_parsers_containers.py
+    - tests/test_parsers_netconfig.py
+    - tests/test_parsers_host.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: toolspec
+      run: python3 -m unittest discover -s tests -p "test_toolspec*.py" -v
+      timeout_sec: 300
+    - name: tools
+      run: python3 -m unittest discover -s tests -p "test_tools_*.py" -v
+      timeout_sec: 600
+    - name: parsers
+      run: python3 -m unittest discover -s tests -p "test_parsers_*.py" -v
+      timeout_sec: 600
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

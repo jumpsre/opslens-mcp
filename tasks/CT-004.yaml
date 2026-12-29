@@ -1,0 +1,27 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-004
+title: 契约 0.3.2：修正 read_config 说明中关于二进制文件的表述
+owner: claude
+type: docs
+risk: low
+depends_on: []
+contracts: [contracts/tools.json]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  BE-027 的 Codex 指出：tools.json 中 read_config 的说明写"二进制文件 content 为 null"，而 catalog.md 与实现是返回
+  UNSUPPORTED（binary_file）。以 catalog.md 为准，修正说明文字。仅改给模型看的说明，不改模式与行为。
+acceptance:
+  - read_config 的说明与 catalog.md 的路径策略一致；contracts/validate.py 通过；09 有 0.3.2 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

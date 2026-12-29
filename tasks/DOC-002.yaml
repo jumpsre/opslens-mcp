@@ -9,6 +9,7 @@ depends_on:
 - FE-011
 - FE-012
 - QA-002
+- BE-032
 contracts:
 - contracts/tools.json
 context_files:

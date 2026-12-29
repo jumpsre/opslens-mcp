@@ -6,8 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = sorted((ROOT / "skills").glob("*/SKILL.md"))
-PENDING_MARK = "待 M3 更新"
-REQUIRED = ("deployment-verification", "routine-inspection", "handover-review", "troubleshooting")
+REQUIRED = ("deployment-verification", "routine-inspection", "handover-review", "troubleshooting",
+            "security-baseline", "architecture-review")
 
 
 def frontmatter(text):
@@ -36,11 +36,17 @@ class Skills(unittest.TestCase):
             self.assertEqual(fields.get("name"), path.parent.name)
             self.assertGreaterEqual(len(fields.get("description", "")), 20, path)
 
+    def test_no_removed_tool_names(self):
+        # Names of v0.1 tools and of tools dropped or renamed during planning.
+        removed = {"get_service_config", "get_service_status", "get_cpu_info", "get_memory_info", "get_disk_info",
+                   "get_host_info", "get_runtime_info", "get_firewall_rules"}
+        for path in SKILLS:
+            names = set(re.findall(r"`([a-z][a-z0-9_]+)`", path.read_text(encoding="utf-8")))
+            self.assertEqual(sorted(names & removed), [], path)
+
     def test_only_frozen_tools_referenced(self):
         for path in SKILLS:
             text = path.read_text(encoding="utf-8")
-            if PENDING_MARK in text:
-                continue
             names = set(re.findall(r"`([a-z][a-z0-9_]+)`", text))
             planned = sorted(n for n in names if self.status.get(n) == "planned")
             self.assertEqual(planned, [], f"{path} references tools that are not frozen")

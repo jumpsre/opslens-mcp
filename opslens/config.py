@@ -12,6 +12,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from .pathpolicy import normalize
+
 
 class ConfigError(ValueError):
     """Configuration cannot be read safely or fails validation."""
@@ -121,14 +123,17 @@ def _host_settings(value: object, name: str) -> dict[str, Any]:
         elif key == "labels":
             labels = _table(item, field)
             for label, text in labels.items():
+                if not _matches(label, r"[A-Za-z0-9_.-]{1,32}"):
+                    raise ConfigError(f"Invalid {field} key")
                 if not _matches(text, r"[A-Za-z0-9_.:-]{1,64}"):
                     raise ConfigError(f"Invalid {field}.{label}")
             settings[key] = MappingProxyType(labels)
         elif key in ("read_paths", "log_paths"):
             if (not isinstance(item, list) or len(item) > 64
-                    or any(not _matches(path, r"/[^\x00]{0,255}") for path in item)):
+                    or any(not _matches(path, r"/[^\x00]{0,255}") or ".." in path.split("/")
+                           for path in item)):
                 raise ConfigError(f"Invalid {field}")
-            settings[key] = tuple(item)
+            settings[key] = tuple(normalize(path) for path in item)
     return settings
 
 

@@ -1,0 +1,2 @@
+dnf-makecache.timer          loaded active   waiting dnf makecache --timer
+fstrim.timer                 loaded inactive dead    Discard unused blocks once a week

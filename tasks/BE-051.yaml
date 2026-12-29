@@ -1,0 +1,46 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-051
+title: 拒绝清单补充无扩展名的私钥文件名（契约 0.4.2）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [CT-007]
+contracts: [contracts/catalog.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  真机测试中 read_config 读取 /etc/ssh/ssh_host_ed25519_key 没有被拒绝清单拦下（只因文件权限返回 PERMISSION_DENIED，见报告 F-2）。
+  契约 0.4.2 把 contracts/catalog.md 拒绝清单的"文件名匹配"一行扩充为 *_rsa、*_ed25519、*_key、*_dsa、*_ecdsa、*secret*（不区分大小写）。
+  请更新 opslens/pathpolicy.py 的 is_secret_path 并补充测试。带 .pub 后缀的公钥（ssh_host_ed25519_key.pub）必须仍然可读；
+  list_directory 的行为不变（仍列出这些文件的名称和元数据）。
+acceptance:
+  - ssh_host_rsa_key、ssh_host_ecdsa_key、ssh_host_ed25519_key、deploy_key、backup_dsa、ci_ecdsa、API_KEY 被判为密钥路径
+  - ssh_host_ed25519_key.pub、keyboard.conf、key_rotation.conf、monkey.conf 不被判为密钥路径
+  - 若有与契约拒绝清单逐项比对的测试，按 0.4.2 通过
+scope:
+  allow:
+    - opslens/pathpolicy.py
+    - tests/test_pathpolicy.py
+    - tests/test_tools_files.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: pathpolicy
+      run: python3 -m unittest discover -s tests -p "test_pathpolicy.py" -v
+      timeout_sec: 300
+    - name: files
+      run: python3 -m unittest discover -s tests -p "test_tools_files.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

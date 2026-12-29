@@ -1,0 +1,31 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-007
+title: 契约 0.4.2：真机测试后的修订（时间同步命令、拒绝清单、复用套接字位置、sudo 拒绝缓存）
+owner: claude
+type: docs
+risk: low
+depends_on: []
+contracts: [contracts/python-api.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  真机测试（docs/reports/realhost-2026-12-30.md）发现的 F-1 至 F-4 的契约文字修订，用户已确认冻结：
+  - host.timesync 删除，改为 host.timesync_files 与 host.timesync_chrony，写明 time_synchronized 的取值规则。
+  - 拒绝清单"文件名匹配"增加 *_key、*_dsa、*_ecdsa。
+  - 连接复用套接字目录：<state_dir>/cm 不超过 49 字节时使用，否则 $XDG_RUNTIME_DIR/opslens/cm-<摘要前 8 位>，都不可用时启动即报配置错误。
+  - sudo 条目被拒后同一进程内 600 秒不重试。
+  不新增 sudo 命令，不改结果模式。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.4.2 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+network: false

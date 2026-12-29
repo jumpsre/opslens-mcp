@@ -1,0 +1,37 @@
+# ccx task card. Schema: task-card.schema.json
+id: DOC-004
+title: 接入手册与变更记录更新到契约 0.4.2
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-050, BE-051, BE-052, BE-053]
+contracts: [contracts/catalog.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  docs/onboarding.md：未安装 sudoers 模板的主机应设 sudo = false 的说明（否则目标机日志会有 sudo 失败记录）；日志组说明（adm 或 systemd-journal 任一可读 journal）。
+  docs/client-setup.md：state_dir 路径长度与套接字目录回退的说明。CHANGELOG.md：0.4.2 的五项修正。README 的限制一节如有相关表述一并更新。
+acceptance:
+  - 文档相对链接全部有效
+scope:
+  allow:
+    - README.md
+    - CHANGELOG.md
+    - docs/onboarding.md
+    - docs/client-setup.md
+    - tests/test_docs.py
+    - tests/test_deploy.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py" -v
+      timeout_sec: 300
+    - name: deploy
+      run: python3 -m unittest discover -s tests -p "test_deploy.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+network: false

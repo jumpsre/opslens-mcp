@@ -1,0 +1,7 @@
+Name:	worker
+Umask:	0022
+State:	S (sleeping)
+Pid:	2314
+NSpid:	2314
+VmSwap:	       0 kB
+Threads:	2

@@ -145,6 +145,46 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(digest, hashlib.sha256(data.encode()).hexdigest())
         self.assertEqual(expires, 123.5 + 2 * DAY)
 
+    def test_read_evidence_until_expiry(self) -> None:
+        self.evidence("e", "r", 1)
+        self.store._db.execute("PRAGMA query_only=ON")
+        self.now = DAY - 0.001
+        expected = {
+            "evidence_id": "e", "request_id": "r", "host_id": "node", "tool": "inventory",
+            "observed_at": "2025-01-01T00:00:00Z",
+            "sha256": hashlib.sha256('{"a":{"a":false,"b":"示例"},"z":1}'.encode()).hexdigest(),
+            "payload": {"z": 1, "a": {"b": "示例", "a": False}},
+        }
+        self.assertEqual(self.store.get_evidence("e"), expected)
+        self.assertEqual(self.store.list_evidence(), [expected])
+        self.assertIsNone(self.store.get_evidence("missing"))
+        self.now = DAY
+        self.assertIsNone(self.store.get_evidence("e"))
+        self.assertEqual(self.store.list_evidence(ids=["e"]), [])
+        self.assertEqual(self.reader.execute("SELECT count(*) FROM evidence").fetchone(), (1,))
+
+    def test_evidence_filters_and_limit(self) -> None:
+        for key, host, seconds in (("b", "node", "00.000001"), ("a", "node", "00"), ("c", "other", "01")):
+            self.store.put_evidence(key, key, host, "inventory", f"1970-01-01T00:00:{seconds}Z", {}, 1)
+
+        def keys(**filters) -> list[str]:
+            return [row["evidence_id"] for row in self.store.list_evidence(**filters)]
+
+        self.assertEqual(keys(), ["a", "b", "c"])
+        self.assertEqual(keys(host_id="node"), ["a", "b"])
+        self.assertEqual(keys(since=0.000001), ["b", "c"])
+        self.assertEqual(keys(since="1970-01-01T01:00:00.000001+01:00", host_id="node",
+                              ids=["a", "b", "c"]), ["b"])
+        self.assertEqual(keys(ids=["c", "missing", "a", "a"]), ["a", "c"])
+        self.assertEqual(keys(ids=[]), [])
+        self.assertEqual(keys(ids=["a' OR 1=1 --"]), [])
+        self.assertEqual(keys(limit=1), ["c"])
+        self.assertEqual(keys(limit=0), [])
+        with self.assertRaises(ValueError):
+            keys(limit=-1)
+        with self.assertRaises(ValueError):
+            keys(since="invalid")
+
     def test_configured_retention(self) -> None:
         with self.assertRaises(ValueError):
             AuditStore(":memory:", audit_retention_days=0)

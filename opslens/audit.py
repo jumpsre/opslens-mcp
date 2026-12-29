@@ -64,6 +64,13 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def _timestamp(value: str) -> float:
+    date = datetime.fromisoformat(value)
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=timezone.utc)
+    return date.timestamp()
+
+
 def _open(path: str) -> sqlite3.Connection:
     if path != ":memory:":
         # Set permissions before SQLite creates any journal files.
@@ -81,6 +88,8 @@ def _open(path: str) -> sqlite3.Connection:
     db = sqlite3.connect(path, check_same_thread=False)
     db.row_factory = sqlite3.Row
     try:
+        # SQLite date functions round fractional seconds to milliseconds.
+        db.create_function("iso_timestamp", 1, _timestamp, deterministic=True)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").fetchone():
             version = db.execute("SELECT max(version) FROM schema_meta").fetchone()[0]
             if version is not None and version > _VERSION:
@@ -159,16 +168,41 @@ class AuditStore:
                  self._clock() + retention_days * _DAY),
             )
 
+    def get_evidence(self, evidence_id: str) -> dict[str, Any] | None:
+        rows = self.list_evidence(ids=[evidence_id], limit=1)
+        return rows[0] if rows else None
+
+    def list_evidence(self, since: float | str | None = None, host_id: str | None = None,
+                      ids: Sequence[str] | None = None, limit: int = 10000) -> list[dict[str, Any]]:
+        """Return the latest unexpired matches in chronological order, including since."""
+        if type(limit) is not int or limit < 0:
+            raise ValueError("Invalid evidence limit")
+        query = """SELECT evidence_id, request_id, host_id, tool, observed_at, sha256, payload
+                   FROM evidence WHERE expires_at > ?"""
+        params: list[Any] = []
+        if since is not None:
+            query += " AND iso_timestamp(observed_at) >= ?"
+            params.append(_timestamp(since) if isinstance(since, str) else since)
+        if host_id is not None:
+            query += " AND host_id = ?"
+            params.append(host_id)
+        if ids is not None:
+            if not ids:
+                return []
+            query += " AND evidence_id IN (" + ",".join("?" for _ in ids) + ")"
+            params.extend(ids)
+        query += " ORDER BY iso_timestamp(observed_at) DESC, rowid DESC LIMIT ?"
+        with self._lock:
+            rows = self._db.execute(query, (self._clock(), *params, limit)).fetchall()
+        return [dict(row, payload=json.loads(row["payload"])) for row in reversed(rows)]
+
     def list_events(self, since: float | str | None = None, host_id: str | None = None,
                     limit: int = 1000) -> list[dict[str, Any]]:
         """Return the latest matching rows in chronological order, including since."""
         if limit < 0:
             raise ValueError("Invalid event limit")
         if isinstance(since, str):
-            date = datetime.fromisoformat(since)
-            if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            since = date.timestamp()
+            since = _timestamp(since)
         query = "SELECT * FROM audit_event WHERE 1"
         params: list[Any] = []
         if since is not None:

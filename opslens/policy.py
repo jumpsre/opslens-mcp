@@ -11,9 +11,11 @@ from .toolspec import TOOL_SPECS
 
 _METADATA_TOOLS = {
     "list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage",
+    "get_firewall_status", "get_pending_updates",
     "get_kernel_params", "get_io_stats", "get_network_config",
 }
 _RESTRICTED_FIELDS = {
+    "get_cluster_evidence": ("hints",),
     "read_config": ("content", "line_count", "encoding"),
     "get_scheduled_tasks": ("content",),
     "get_process_detail": ("cmdline",),
@@ -31,7 +33,7 @@ def authorize(config: Config, host_id: str, tool_group: str) -> HostConfig | Non
 def tool_allowed(sensitivity: str, tool: str) -> bool:
     if sensitivity == "metadata_only":
         return tool in _METADATA_TOOLS
-    if sensitivity == "restricted" and tool in ("read_journal", "read_log"):
+    if sensitivity == "restricted" and tool in ("read_journal", "read_log", "summarize_access_log"):
         return False
     return sensitivity in ("standard", "restricted") and tool in TOOL_SPECS
 

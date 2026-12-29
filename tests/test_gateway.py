@@ -120,7 +120,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             "details": {"reason": "unit_not_found"},
         })
 
-    async def test_handler_reasons(self):
+    async def test_unsupported_reasons(self):
         cases = (
             ("UNSUPPORTED", "unit_not_found", "Unit not found."),
             ("UNSUPPORTED", "process_not_found", "Process not found."),
@@ -128,9 +128,20 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             ("UNSUPPORTED", "not_regular_file", "Not a regular file."),
             ("UNSUPPORTED", "not_directory", "Not a directory."),
             ("UNSUPPORTED", "binary_file", "Binary or undecodable file."),
+            ("UNSUPPORTED", "package_manager_unsupported", "Package manager not supported."),
+            ("UNSUPPORTED", "log_format_unsupported", "Log format not recognised."),
+        )
+        await self.assert_handler_reasons(cases)
+
+    async def test_permission_reasons(self):
+        cases = (
+            ("PERMISSION_DENIED", "sudo_rule", "Command permission denied."),
             ("PERMISSION_DENIED", "journal_group", "Command permission denied."),
             ("PERMISSION_DENIED", "file_mode", "Command permission denied."),
         )
+        await self.assert_handler_reasons(cases)
+
+    async def assert_handler_reasons(self, cases):
         for code, reason, message in cases:
             handler = AsyncMock(side_effect=ToolError(code, reason))
             with self.subTest(reason=reason), patch.dict(HANDLERS, {"get_host_facts": handler}):

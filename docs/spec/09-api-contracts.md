@@ -1,7 +1,7 @@
 <!-- ccx-template: 09 | 档位: S M L | 必需（S 档可只描述 CLI/库的公开接口） -->
 # 09 API 与接口契约
 
-- 契约版本：v0.4.0　冻结日期：2026-12-29（M1、M2、M3 范围）
+- 契约版本：v0.4.1　冻结日期：2026-12-29（M1、M2、M3 范围）
 - 校验命令：`python3 contracts/validate.py`
 
 ## 与模板的偏离
@@ -134,5 +134,6 @@ M3（0.4.0 冻结）：
 | 0.2.2 | 2026-12-29 | 第一波审核用真实输出验证后的修正：`ps` 列表去掉定宽程序名列并新增 `proc.comm`；参数正则按 ECMA 语义（结尾 `$` 不放过换行）；脱敏键名规范化、补充键名与按程序启用的短选项；`active_since` 的时区说明 | 否（收紧了参数校验，但被拒的只有带结尾换行的值） | Claude（无新增 sudo 命令） |
 | 0.3.0 | 2026-12-29 | M2：冻结 11 个工具；命令目录新增 M2 命令表与路径策略；占位符可嵌入参数；错误原因白名单；文本脱敏规则扩充；移除计划中的 `get_runtime_info`；修订审计主体来源、`labels` 键校验、解析异常统一。**新增 3 条 sudo 命令**：`ss -H -tnp state established`、`find /var/spool/cron -type f`、`docker ps -a --no-trunc --format json` | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.1 | 2026-12-29 | BE-021 审核后的修正：按字节截取的文本在解码前先去掉不完整的首行/末行（否则大于 1 MiB 的中文日志会被误判为二进制）；去掉 UTF-8 BOM；拒绝清单的扩展名规则覆盖密钥文件的备份副本（`server.key.bak`） | 否（拒绝清单略有收紧） | Claude（无新增 sudo 命令） |
+| 0.4.1 | 2026-12-29 | M3 审核后的修正：集群软件匹配必须先满足进程名条件（真实进程表上曾把无关进程误认为 ZooKeeper）；cvtsudoers 命令别名键名更正为 `Command_Aliases` | 否 | Claude（无新增 sudo 命令） |
 | 0.4.0 | 2026-12-29 | M3：冻结 8 个工具；命令目录新增 M3 命令表；各工具的解析与判定规则；错误原因 3 项；CLI 以 `evidence` 子命令取代原计划的 `report`；`get_firewall_rules` 更名为 `get_firewall_status`。**新增 3 条 sudo 命令**：`lslogins -p -a --export`、`cvtsudoers -f json /etc/sudoers`、`sshd -T`。防火墙规则与 RHEL 系补丁所需的 sudo 命令未获批准，不包含 | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.2 | 2026-12-29 | 修正 `read_config` 的说明：二进制文件返回 `UNSUPPORTED`（`binary_file`），不是 `content` 为空。仅改说明文字，由 Codex 在 BE-027 中提出 | 否 | Claude |

@@ -25,7 +25,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         node = HostConfig("node", "192.0.2.1", 22, "reader", "/key", "/known", False,
-                          "standard", ("inventory",), {}, (), ())
+                          "standard", ("inventory", "services"), {}, (), ())
         hosts = {"node": node, "blocked": replace(node, host_id="blocked", tool_groups=())}
         self.config = Config(".", 30, 180, 10, 1, 5, hosts, "digest")
         self.transport = AsyncMock()
@@ -106,7 +106,24 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsupported(self):
         self.transport.return_value = ExecResult(127, b"", b"EXAMPLE", False, False, None)
-        await self.error("UNSUPPORTED")
+        error = await self.error("UNSUPPORTED")
+        self.assertEqual(error, {"code": "UNSUPPORTED", "message": "Required command or data unavailable."})
+
+    async def test_missing_service_unit(self):
+        self.transport.return_value = ExecResult(4, b"LoadState=not-found\n", b"", False, False, None)
+        args = {"host_id": "node", "unit": "missing.service"}
+        error = await self.error("UNSUPPORTED", args, "get_service_detail")
+        self.assertEqual(error, {
+            "code": "UNSUPPORTED",
+            "message": "Unit not found.",
+            "details": {"reason": "unit_not_found"},
+        })
+
+    async def test_unknown_unsupported_reason_is_private(self):
+        handler = AsyncMock(side_effect=ToolError("UNSUPPORTED", "unit not found EXAMPLE"))
+        with patch.dict(HANDLERS, {"get_host_facts": handler}):
+            error = await self.error("UNSUPPORTED")
+        self.assertEqual(error, {"code": "UNSUPPORTED", "message": "Required command or data unavailable."})
 
     async def test_timeout(self):
         with patch("opslens.gateway.TOOL_TIMEOUT_S", 0):

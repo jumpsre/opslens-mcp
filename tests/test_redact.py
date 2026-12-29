@@ -1,4 +1,5 @@
 import unittest
+from time import perf_counter
 from urllib.parse import urlunsplit
 
 from opslens.redact import redact_cmdline, redact_text
@@ -135,6 +136,80 @@ class RedactTests(unittest.TestCase):
             for command in (True, False):
                 with self.subTest(source=source[:40], command=command):
                     self.check(source, source, 0, command=command)
+
+    def test_space_delimited_lines(self) -> None:
+        for key in ("requirepass", "masterauth", "password", "auth", "auth_pass", "DB.Token"):
+            with self.subTest(key=key):
+                self.check(f"  {key}\t{SECRET}  \r\n", f"  {key}\t{MASK}  \r\n", 1)
+                self.check(f'{key} "{SECRET} more"', f'{key} "{MASK}"', 1)
+
+    def test_xml(self) -> None:
+        url_template = urlunsplit(("https", "demo:{}@example.invalid", "", "", ""))
+        for template in (
+            "<password>{}</password>", "<db.Secret>  {}  </db.Secret>",
+            '<property name="password" value="{}"/>',
+            "<entry key='db.secret' value='{}' />",
+            '<property key="db.secret" type="text" value="{}"/>',
+            f'<server url="{url_template}"/>',
+            '<property value="{}" name="password"/>',
+            'name="api-key" value="{}"',
+        ):
+            with self.subTest(template=template):
+                self.check(template.format(SECRET), template.format(MASK), 1)
+
+        self.check(f'<password token="{SECRET}">{SECRET}</password>',
+                   f'<password token="{MASK}">{MASK}</password>', 2)
+
+    def test_indented_yaml(self) -> None:
+        self.check(f"password:\n  {SECRET} # comment\n", f"password:\n  {MASK} # comment\n", 1)
+        self.check(f"db:\n  password:\n    '{SECRET}'\n  port: 80",
+                   f"db:\n  password:\n    '{MASK}'\n  port: 80", 1)
+        self.check(f'password:\n  "{SECRET}\n   {SECRET}"\nport: 90',
+                   f'password:\n  "{MASK}"\nport: 90', 1)
+        self.check(f"- password: |\n    {SECRET}\n  port: 90", f"- password: |\n    {MASK}\n  port: 90", 1)
+        for marker in ("|", ">", "|-", ">+"):
+            header = f"  token: {marker} # comment\n"
+            self.check(header + f"    {SECRET}\n\n      {SECRET} more\n  port: 80",
+                       header + f"    {MASK}\n  port: 80", 1)
+        self.check(f"password:\n  {SECRET}", f"password:\n  {MASK}", 1)
+
+    def test_key_suffix_and_user(self) -> None:
+        for key, separator in (
+            ("app --key", "="), ("jwt-signing-key", ": "), ("s.i_gn-K_E.Y", " "), ("secret_key_base", "="),
+        ):
+            prefix = key + separator
+            self.check(prefix + SECRET, prefix + MASK, 1)
+        for option in ("--user ", "-u ", "--user="):
+            prefix = f"other {option}demo:"
+            self.check(prefix + SECRET, prefix + MASK, 1)
+            self.check(f'{prefix}"{SECRET} more"', f'{prefix}"{MASK}"', 1)
+            self.check(f'other {option}"demo:{SECRET} more"', f'other {option}"demo:{MASK}"', 1)
+
+    def test_standalone_tokens(self) -> None:
+        body = "EXAMPLE" * 5
+        tokens = [".".join(("eyJ" + body, body, body)), "AKIA" + body[:16]]
+        tokens.extend(prefix + body for prefix in ("ghp_", "github_pat_", "sk-"))
+        tokens.extend(f"xox{kind}-123-{body}" for kind in "abprs")
+        for token in tokens:
+            with self.subTest(prefix=token[:4]):
+                self.check(f"INFO ({token}) ok", f"INFO ({MASK}) ok", 1)
+
+    def test_text_exclusions(self) -> None:
+        for source in (
+            "password is required", "the key to success", "primary key (id)",
+            "ssl_certificate_key /etc/nginx/x.key;", "--keyfile=/path", '--key="/path"',
+            "app -u demo", "app --user demo", "password:\nport: 80", "sk-short",
+        ):
+            with self.subTest(source=source):
+                self.check(source, source, 0)
+
+    def test_mebibyte_runtime(self) -> None:
+        for source in ("a=" * (1 << 19), "a" * (1 << 20), "eyJ-" * (1 << 18)):
+            start = perf_counter()
+            result = redact_text(source)
+            elapsed = perf_counter() - start
+            self.assertEqual(result, (source, 0))
+            self.assertLess(elapsed, 1.0)
 
     def test_errors_propagate(self) -> None:
         for redact in (redact_text, redact_cmdline):

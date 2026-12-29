@@ -4,9 +4,7 @@ import ipaddress
 import re
 import shlex
 
-
-class ParseError(ValueError):
-    """Command output does not match the expected format."""
+from . import ParseError
 
 
 def uint(token: str) -> int:

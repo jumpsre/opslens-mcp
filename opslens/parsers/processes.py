@@ -3,10 +3,7 @@
 import posixpath
 import re
 
-
-class ParseError(ValueError):
-    """Command output does not match the expected format."""
-
+from . import ParseError
 
 _PID = re.compile(r" *([0-9]{1,10}) +")
 _ID = re.compile(r"[0-9]{1,10}")

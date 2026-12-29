@@ -3,14 +3,16 @@
 This is the only module allowed to import ``mcp``.
 """
 
-import getpass
 import json
 import logging
+import os
+import pwd
 import sys
 import time
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 import mcp.types as types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -56,6 +58,9 @@ def build(gateway: Gateway, subject: str) -> Server:
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict[str, Any] | None) -> types.CallToolResult:
         result = await gateway.call(subject, name, {} if arguments is None else arguments)
+        # The gateway absorbs cancellation so it can finish its bookkeeping. Re-raise it here:
+        # the SDK has already answered a cancelled request and must not be given a second result.
+        await anyio.lowlevel.checkpoint_if_cancelled()
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
             structuredContent=result,
@@ -87,10 +92,21 @@ async def _purge_forever(gateway: Gateway) -> None:
         await anyio.sleep(PURGE_INTERVAL_S)
 
 
+def current_user() -> str:
+    """Account name of the process owner. Environment variables such as LOGNAME are not trusted."""
+    uid = os.getuid()
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"uid:{uid}"
+
+
 async def _serve(config: Config) -> None:
     gateway = Gateway(config)
     try:
-        server = build(gateway, getpass.getuser())
+        if gateway.audit is None:
+            log.warning("audit store is unavailable; every tool call will be refused")
+        server = build(gateway, current_user())
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(_purge_forever, gateway)
             async with stdio_server() as (reader, writer):
@@ -104,4 +120,6 @@ def run(config: Config) -> None:
     """Serve over stdio until the client disconnects."""
     # stdout carries the protocol, so diagnostics go to stderr only.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="opslens: %(message)s")
+    # The SDK logs rejected requests together with their content; keep model input out of the log.
+    logging.getLogger("mcp").setLevel(logging.ERROR)
     anyio.run(_serve, config)

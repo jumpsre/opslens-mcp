@@ -1,11 +1,14 @@
 """MCP layer: what a client sees must match the frozen contract. Requires the mcp package."""
+import asyncio
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -71,6 +74,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(tool.annotations.readOnlyHint)
             self.assertFalse(tool.annotations.destructiveHint)
             self.assertFalse(tool.annotations.openWorldHint)
+            self.assertTrue(tool.annotations.idempotentHint)
 
     def test_instructions_state_the_rules(self):
         for phrase in ("read-only", "untrusted data", "partial=true", "evidence_id"):
@@ -102,6 +106,8 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [])
         events = self.gateway.audit.list_events()
         self.assertEqual(len(events), 2 * len(cases))
+        self.assertEqual({e["status"] for e in events if e["phase"] == "END"}, {"INVALID_ARGUMENT"})
+        self.assertEqual({e["arguments"] for e in events}, {None})
 
     async def test_denied_and_tool_failure_are_errors(self):
         async with create_connected_server_and_client_session(self.server) as client:
@@ -118,7 +124,44 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
     async def test_subject_comes_from_the_server_not_the_arguments(self):
         async with create_connected_server_and_client_session(self.server) as client:
             await client.call_tool("list_hosts", {})
+            spoofed = await client.call_tool("list_hosts", {"subject": "root"})
+        self.assertEqual(spoofed.structuredContent["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual({event["subject"] for event in self.gateway.audit.list_events()}, {"tester"})
+
+    def test_current_user_ignores_environment(self):
+        import pwd
+        real = pwd.getpwuid(os.getuid()).pw_name
+        with mock.patch.dict(os.environ, {"LOGNAME": "root", "USER": "root", "LNAME": "root", "USERNAME": "root"}):
+            self.assertEqual(server.current_user(), real)
+        with mock.patch("pwd.getpwuid", side_effect=KeyError):
+            self.assertEqual(server.current_user(), f"uid:{os.getuid()}")
+
+    async def test_purge_runs_at_start_and_on_interval(self):
+        calls = []
+        self.gateway.audit.purge = lambda now: calls.append(now)
+        with mock.patch.object(server, "PURGE_INTERVAL_S", 0.05):
+            task = asyncio.ensure_future(server._purge_forever(self.gateway))
+            await asyncio.sleep(0.3)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertGreaterEqual(len(calls), 3)
+
+    async def test_purge_failure_does_not_stop_the_loop(self):
+        calls = []
+
+        def failing(now):
+            calls.append(now)
+            raise RuntimeError("disk full")
+
+        self.gateway.audit.purge = failing
+        with mock.patch.object(server, "PURGE_INTERVAL_S", 0.05), self.assertLogs("opslens.server", "WARNING"):
+            task = asyncio.ensure_future(server._purge_forever(self.gateway))
+            await asyncio.sleep(0.2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertGreaterEqual(len(calls), 2)
 
     async def test_stdio_round_trip(self):
         """Start the real CLI as a subprocess, as an MCP client would."""
@@ -139,6 +182,111 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         audit = Path(self.tmp.name) / "state" / "audit.sqlite"
         self.assertTrue(audit.exists())
         self.assertEqual(audit.stat().st_mode & 0o777, 0o600)
+
+
+# Starts the real server.run, with the SSH transport replaced by one that takes three seconds,
+# so that a call is reliably still in flight when the test cancels it or closes stdin.
+SLOW_SERVER = """
+import asyncio, sys
+from opslens import config, server
+from opslens.executor import ExecResult
+from opslens.gateway import Gateway
+
+async def slow(host, argv, **kwargs):
+    await asyncio.sleep(3)
+    return ExecResult(127, b"", b"", False, False, None)
+
+class SlowGateway(Gateway):
+    def __init__(self, cfg):
+        super().__init__(cfg, slow)
+
+    def close(self):
+        super().close()
+        print("gateway closed", file=sys.stderr)
+
+server.Gateway = SlowGateway
+server.run(config.load(sys.argv[1]))
+"""
+
+
+class LifecycleTest(unittest.TestCase):
+    """Drive the stdio process with raw JSON-RPC so exit code and stdout can be checked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "config.toml"
+        self.path.write_text(CONFIG.format(state=Path(self.tmp.name) / "state"), encoding="utf-8")
+        self.path.chmod(0o600)
+
+    def start(self):
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ROOT), "HOME": self.tmp.name}
+        proc = subprocess.Popen([sys.executable, "-c", SLOW_SERVER, str(self.path)], env=env, text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.kill)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            self.addCleanup(stream.close)
+        return proc
+
+    @staticmethod
+    def send(proc, **message):
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        proc.stdin.flush()
+
+    def handshake(self, proc):
+        self.send(proc, id=1, method="initialize", params={
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}})
+        self.assertEqual(json.loads(proc.stdout.readline())["id"], 1)
+        self.send(proc, method="notifications/initialized")
+
+    def finish(self, proc):
+        proc.stdin.close()
+        out, err = proc.stdout.read(), proc.stderr.read()
+        self.assertEqual(proc.wait(timeout=10), 0, err)
+        self.assertIn("gateway closed", err)
+        self.assertNotIn("Traceback", err)
+        for line in out.splitlines():
+            self.assertEqual(json.loads(line)["jsonrpc"], "2.0")
+        return [json.loads(line) for line in out.splitlines()]
+
+    def test_cancelled_call_does_not_crash_the_server(self):
+        proc = self.start()
+        self.handshake(proc)
+        self.send(proc, id=2, method="tools/call", params={"name": "get_host_facts", "arguments": {"host_id": "app-01"}})
+        self.send(proc, method="notifications/cancelled", params={"requestId": 2})
+        self.send(proc, id=3, method="tools/call", params={"name": "list_hosts", "arguments": {}})
+        replies = {}
+        while 3 not in replies:
+            message = json.loads(proc.stdout.readline())
+            replies[message.get("id")] = message
+        self.assertFalse(replies[3]["result"]["isError"])
+        self.assertIn("error", replies[2])
+        self.finish(proc)
+
+    def test_clean_exit_when_stdin_closes_mid_call(self):
+        proc = self.start()
+        self.handshake(proc)
+        self.send(proc, id=2, method="tools/call", params={"name": "get_host_facts", "arguments": {"host_id": "app-01"}})
+        self.send(proc, id=3, method="tools/call", params={"name": "list_hosts", "arguments": {}})
+        while json.loads(proc.stdout.readline()).get("id") != 3:
+            pass
+        self.finish(proc)
+
+    def test_malformed_requests_get_protocol_errors_and_nothing_else_on_stdout(self):
+        proc = self.start()
+        self.handshake(proc)
+        self.send(proc, id=2, method="tools/call", params={"name": "list_hosts", "arguments": "x"})
+        self.send(proc, id=3, method="tools/call", params={"name": 7})
+        proc.stdin.write("this is not json\n")
+        self.send(proc, id=4, method="tools/call", params={"name": "list_hosts", "arguments": {}})
+        replies = {}
+        while 4 not in replies:
+            message = json.loads(proc.stdout.readline())
+            replies[message.get("id")] = message
+        self.assertIn("error", replies[2])
+        self.assertIn("error", replies[3])
+        self.assertFalse(replies[4]["result"]["isError"])
+        self.finish(proc)
 
 
 if __name__ == "__main__":

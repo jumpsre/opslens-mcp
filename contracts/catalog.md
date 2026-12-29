@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.4.1。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.4.2。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -18,6 +18,7 @@
 4. **命令名不带路径**，由目标机的 `PATH`（sudo 时为 `secure_path`）解析；sudoers 模板列出各发行版的绝对路径。
 5. **限制**：每条命令默认远端超时 10 秒、输出上限 1 MiB；超出上限即终止读取并记 `TRUNCATED`。同一主机的命令串行执行；全局并发见配置。
 6. **退出码**：`124`/`137` → 超时；`127` → `UNSUPPORTED`；`sudo -n` 返回 1 且 stderr 含 `a password is required` 或 `not allowed` → 权限被拒。stderr 只用于判定，不返回给模型，不入审计。
+   **sudo 被拒后的处理**（0.4.2）：某台主机的某个 sudo 条目被判定为权限被拒后，同一网关实例内 600 秒不再执行该条目，期间直接按权限被拒处理（结果与缺口同真实被拒时一致），不产生远程命令，也不计入审计的命令列表。成功、超时、程序不存在等其他结果不缓存。目的是避免在未安装 sudoers 模板的目标机上每次调用都留下一条 sudo 失败记录；`opslens check-host` 不使用此缓存。安装模板后最多 600 秒或重启服务后生效。
 7. **不传标准输入**，不分配 TTY。
 
 ## SSH 调用
@@ -27,12 +28,17 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
     -oClearAllForwardings=yes -oStrictHostKeyChecking=yes -oGlobalKnownHostsFile=/dev/null
     -oUpdateHostKeys=no -oPasswordAuthentication=no -oConnectTimeout=<秒>
     -oUserKnownHostsFile=<known_hosts> -i <identity_file>
-    -oControlMaster=auto -oControlPersist=60 -oControlPath=<state_dir>/cm/%C
+    -oControlMaster=auto -oControlPersist=60 -oControlPath=<套接字目录>/%C
     -p <port> <user>@<address> <命令行>
 ```
-`<state_dir>/cm` 权限 0700。地址经 `ipaddress` 校验，用户名、端口、路径来自配置文件，模型无法影响。
+套接字目录权限 0700，按下面的顺序选择（0.4.2；此前固定为 `<state_dir>/cm`，路径较长时 OpenSSH 以 `ControlPath too long` 失败并被误报为主机不可用）：
+1. `<state_dir>/cm` 的绝对路径按 UTF-8 编码不超过 49 字节时使用它。上限取 49 是因为 Unix 套接字路径上限为 108 字节，OpenSSH 还要拼接 `/`、40 位的 `%C` 和创建时的临时后缀。
+2. 否则，若环境变量 `XDG_RUNTIME_DIR` 指向一个属于当前用户、组和其他人不可写的已存在目录，使用 `<XDG_RUNTIME_DIR>/opslens/cm-<h>`，`<h>` 为 `state_dir` 绝对路径的 SHA-256 十六进制前 8 位；该路径同样不得超过 49 字节。
+3. 都不满足时属于配置错误：`opslens serve` 与 `opslens check-host` 启动即以退出码 2 结束，并说明原因与解决办法，不表现为主机不可用。
 
-连接复用的副作用：到某台主机的连接建立并通过指纹校验后，会保持 60 秒供后续命令复用。因此修改 `known_hosts` 或撤换密钥后，最多 60 秒才对已建立的连接生效；`<state_dir>/cm` 下的套接字可随时删除以立即断开。
+地址经 `ipaddress` 校验，用户名、端口、路径来自配置文件，模型无法影响。
+
+连接复用的副作用：到某台主机的连接建立并通过指纹校验后，会保持 60 秒供后续命令复用。因此修改 `known_hosts` 或撤换密钥后，最多 60 秒才对已建立的连接生效；套接字目录下的套接字可随时删除以立即断开。
 
 ## M1 命令表
 | 条目 | 命令 | 权限 | 用于工具 | 说明 |
@@ -44,7 +50,8 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | `host.nproc` | `nproc` | 普通 | `get_host_facts`、`get_resource_usage` | |
 | `host.meminfo` | `cat /proc/meminfo` | 普通 | `get_host_facts`、`get_resource_usage` | |
 | `host.virt` | `systemd-detect-virt` | 普通 | `get_host_facts` | 退出码 1 且输出 `none` 表示物理机，记为 `null` |
-| `host.timesync` | `timedatectl show -p NTPSynchronized --value` | 普通 | `get_host_facts` | systemd 低于 239 不支持，字段为 `null` 并记 `UNSUPPORTED` |
+| `host.timesync_files` | `stat -c %n /run/systemd/timesync /run/systemd/timesync/synchronized` | 普通 | `get_host_facts` | 0.4.2 取代 `host.timesync`（`timedatectl show` 会经 D-Bus 临时拉起 `systemd-timedated`，不符合零副作用）。每行输出一个存在的路径；有路径不存在时退出码为 1，stdout 仍有效 |
+| `host.timesync_chrony` | `chronyc -n tracking` | 普通 | `get_host_facts` | 0.4.2 新增。程序不存在（127）或守护进程不可达时视为没有结论，不单独记缺口。取值规则见 `python-api.md` |
 | `host.addresses` | `ip -o addr show` | 普通 | `get_host_facts` | 不返回 `lo` |
 | `res.loadavg` | `cat /proc/loadavg` | 普通 | `get_resource_usage` | |
 | `res.stat` | `cat /proc/stat` | 普通 | `get_resource_usage` | 执行两次，间隔约 1 秒，取差值 |
@@ -169,7 +176,7 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | 任一路径段等于 | `.ssh`、`.gnupg`、`.aws`、`.kube`、`.docker`、`secrets` |
 | 文件名等于 | `shadow`、`shadow-`、`gshadow`、`gshadow-`、`master.passwd`、`.pgpass`、`.netrc`、`.my.cnf`、`.htpasswd`、`htpasswd`、`.git-credentials`、`.dockercfg`、`credentials`、`credentials.json`、`kubeconfig`、`admin.conf`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519` |
 | 文件名的扩展名 | 文件名按 `.` 拆分后，除第一段外任一段等于 `pem`、`key`、`p12`、`pfx`、`jks`、`keystore`、`kdbx`、`ppk`、`keytab`、`gpg`。因此 `server.key`、`server.key.bak`、`ca.pem.old` 都拒绝，`keyboard.conf` 放行 |
-| 文件名匹配 | `*_rsa`、`*_ed25519`、`*secret*` |
+| 文件名匹配 | `*_rsa`、`*_ed25519`、`*_key`、`*_dsa`、`*_ecdsa`、`*secret*`（0.4.2 增加中间三项：`ssh_host_ed25519_key` 这类没有扩展名的私钥此前只靠文件权限保护；`ssh_host_ed25519_key.pub` 不匹配，仍可读） |
 
 拒绝清单只限制读取内容：`list_directory` 仍会列出这些文件的名称和元数据，但目录本身命中"路径前缀"或"路径段"规则时不可列出。
 

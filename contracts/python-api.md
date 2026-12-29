@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.4.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.4.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -271,3 +271,32 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 - `first_timestamp`、`last_timestamp`：首尾可解析行的时间原文。`window_seconds`：两者之差（时间格式 `%d/%b/%Y:%H:%M:%S %z`；解析失败为 `null`）。`requests_per_minute`：`average` 为 parsed_lines ÷ (window_seconds ÷ 60)，保留 1 位小数，窗口不足 60 秒时为 `null`；`peak` 为按分钟分桶的最大值。
 - `request_time`：有耗时字段的行达到可解析行的一半时给出毫秒的 p50、p95、max，否则为 `null`。
 - `truncated`：文件大于 1 MiB（统计只覆盖末尾部分）。
+
+## 0.4.2 修订（真机测试后）
+
+### `opslens.executor`
+```python
+def control_dir(config: Config) -> Path
+```
+- 返回连接复用套接字目录，选择顺序见 `contracts/catalog.md`"SSH 调用"。目录不存在时创建，权限 0700，不跟随符号链接。
+- 两种位置都不可用时抛出 `ConfigError`，消息说明 `state_dir` 过长及两种解决办法（缩短 `state_dir`，或提供 `XDG_RUNTIME_DIR`）。
+- `ssh_transport` 使用该目录；`opslens serve` 与 `opslens check-host` 启动时先调用一次，失败按配置错误处理（退出码 2）。传给 ssh 子进程的环境不变。
+
+### `opslens.gateway`
+- sudo 拒绝缓存：键为 `(host_id, 目录条目)`，保存在 `Gateway` 实例上，有效期 600 秒（单调时钟，时钟来源可在测试中替换）。规则见 `contracts/catalog.md` 执行规则第 6 条。
+- 命中缓存时 `ToolContext.run` 不调用传输层，返回一个 `is_permission_denied` 为真的结果，不向审计命令列表追加记录。
+
+### 时间同步（`get_host_facts.time_synchronized`）
+`host.timesync` 与 `parse_timesync` 删除。两条新命令都执行，按下列顺序取第一个有结论的：
+1. `host.timesync_chrony` 退出码为 0 且输出含 `Leap status` 行：值为 `Normal` → `true`；值为 `Not synchronised` → `false`；其他值（如闰秒插入/删除）→ `true`。退出码非 0（程序不存在、`506 Cannot talk to daemon` 等）→ 没有结论。
+2. `host.timesync_files` 的输出包含 `/run/systemd/timesync`：同时包含 `/run/systemd/timesync/synchronized` → `true`，否则 → `false`。输出不含该目录 → 没有结论。
+3. 都没有结论 → `null`，记 `UNSUPPORTED` 缺口（`field` 为 `time_synchronized`）。任一命令超时按既有约定记 `TIMEOUT`。
+
+`synchronized` 文件由 systemd-timesyncd 在首次成功同步后创建，表示"本次启动以来同步成功过"；与内核同步标志在长时间失联后可能不一致，工具说明中按"时间同步服务是否报告已同步"表述。
+
+### `opslens.pathpolicy`
+- `is_secret_path` 的文件名匹配增加 `*_key`、`*_dsa`、`*_ecdsa`（不区分大小写）。
+
+### `opslens.cli`（`check-host`）
+- `sudo-rules`：配置启用 sudo 而账户没有任何免密规则时，提示把该主机设为 `sudo = false`。
+- `log-groups`：`systemd-journal` 或 `adm` 任一存在即视为可读 journal。

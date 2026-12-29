@@ -57,7 +57,7 @@ def check(host: HostConfig, tool: str, path: str) -> str:
     path = normalize(path)
     if tool == "read_config":
         prefixes = host.read_paths
-    elif tool == "read_log":
+    elif tool in ("read_log", "summarize_access_log"):
         prefixes = host.log_paths
     elif tool == "list_directory":
         prefixes = host.read_paths + host.log_paths

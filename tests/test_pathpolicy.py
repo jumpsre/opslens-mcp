@@ -8,7 +8,8 @@ from opslens.pathpolicy import PathDenied, check, is_listable, is_secret_path, n
 HOST = HostConfig("example", "127.0.0.1", 22, "reader", "/identity", "/known_hosts", False,
                   "standard", ("files", "logs"), {}, ("/etc/nginx/", "/opt/app"), ("/var//log/",))
 ROOT = replace(HOST, read_paths=("/",), log_paths=("/",))
-TOOLS = ("read_config", "read_log", "list_directory")
+LOG_TOOLS = ("read_log", "summarize_access_log")
+TOOLS = ("read_config", *LOG_TOOLS, "list_directory")
 
 
 class PathPolicyTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class PathPolicyTests(unittest.TestCase):
         self.assertEqual(normalize("//etc///nginx/"), "/etc/nginx")
         for tool, allowed, denied in (
             ("read_config", ("/etc/nginx", "/opt/app"), ("/var/log", "/etc/nginx-old")),
-            ("read_log", ("/var/log",), ("/etc/nginx", "/var/logger")),
+            *((tool, ("/var/log",), ("/etc/nginx", "/var/logger")) for tool in LOG_TOOLS),
             ("list_directory", ("/var/log", "/etc/nginx"), ("/etc/nginx-old", "/var/logger")),
         ):
             for prefix in allowed:
@@ -85,7 +86,7 @@ class PathPolicyTests(unittest.TestCase):
                 self.assertTrue(is_secret_path(path + "/"))
                 self.assertTrue(is_listable(path))
                 self.assertEqual(check(HOST, "list_directory", path), path)
-                for tool in ("read_config", "read_log"):
+                for tool in ("read_config", *LOG_TOOLS):
                     with self.assertRaises(PathDenied):
                         check(ROOT, tool, path)
                 self.assertFalse(is_secret_path(path + "/x"))

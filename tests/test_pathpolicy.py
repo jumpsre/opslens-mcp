@@ -76,13 +76,15 @@ class PathPolicyTests(unittest.TestCase):
             "shadow shadow- gshadow gshadow- master.passwd .pgpass .netrc .my.cnf .htpasswd htpasswd "
             ".git-credentials .dockercfg credentials credentials.json kubeconfig admin.conf "
             "id_rsa id_dsa id_ecdsa id_ed25519 server.pem server.key a.p12 a.pfx a.jks a.keystore "
-            "a.kdbx a.ppk a.keytab a.gpg a_rsa a_ed25519 mysecretfile"
-            " server.key.old server.key.bak ca.pem.old keystore.jks.20260101 my.keystore "
+            "a.kdbx a.ppk a.keytab a.gpg a_rsa a_ed25519 mysecretfile "
+            "ssh_host_rsa_key ssh_host_ecdsa_key ssh_host_ed25519_key deploy_key backup_dsa ci_ecdsa API_KEY "
+            "server.key.old server.key.bak ca.pem.old keystore.jks.20260101 my.keystore "
             "x.p12.bak x.pfx.bak x.keystore.bak x.kdbx.bak x.ppk.bak x.keytab.bak x.gpg.bak"
         )
         for name in names.split():
             path = "/opt/app/" + name.upper()
             with self.subTest(name=name):
+                self.assertTrue(is_secret_path("/opt/app/" + name))
                 self.assertTrue(is_secret_path(path + "/"))
                 self.assertTrue(is_listable(path))
                 self.assertEqual(check(HOST, "list_directory", path), path)
@@ -91,6 +93,8 @@ class PathPolicyTests(unittest.TestCase):
                         check(ROOT, tool, path)
                 self.assertFalse(is_secret_path(path + "/x"))
         for name in ("server.crt", "keyboard.conf", "key.conf", "a.keyboard.bak", "shadow.bak",
-                     "credentials.txt", "a_rsa.pub", "a_ed25519.pub"):
+                     "credentials.txt", "a_rsa.pub", "a_ed25519.pub", "ssh_host_ed25519_key.pub",
+                     "key_rotation.conf", "monkey.conf"):
             path = "/opt/app/" + name
+            self.assertFalse(is_secret_path(path))
             self.assertEqual(check(HOST, "read_config", path), path)

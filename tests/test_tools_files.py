@@ -53,7 +53,7 @@ class FileTests(ToolCase):
 
     async def test_local_denials(self):
         for tool, paths in {
-            "read_config": [LOG, "/etc/orders2/app", DIR + "//server.KEY.bak"],
+            "read_config": [LOG, "/etc/orders2/app", DIR + "//server.KEY.bak", DIR + "/ssh_host_ed25519_key"],
             "read_log": [CONFIG, "/var/log/id_rsa"],
             "list_directory": ["/etc", DIR + "/.ssh", "/var/log/secrets"],
         }.items():
@@ -67,7 +67,8 @@ class FileTests(ToolCase):
         await self.failure("read_config", 1, "UNSUPPORTED", "not_found")
         self.respond("file.realpath", code=127, path=CONFIG)
         await self.failure("read_config", 1, "UNSUPPORTED")
-        for target in (b"/tmp/app", b"/etc/orders/x.pem", b"/etc/orders/a b", b"/etc/orders/\xff",
+        for target in (b"/tmp/app", b"/etc/orders/x.pem", b"/etc/orders/deploy_key",
+                       b"/etc/orders/a b", b"/etc/orders/\xff",
                        b"/etc/orders/../app", b"/etc/orders/a\n", b"/etc/orders/a;id", b""):
             with self.subTest(target=target):
                 self.respond("file.realpath", target + b"\n", path=CONFIG)
@@ -105,6 +106,13 @@ class FileTests(ToolCase):
             self.assert_commands(tool, 3, resolved)
             self.assertEqual(result["data"]["path"], path)
             self.assertEqual(result["data"]["resolved_path"], resolved)
+
+    async def test_public_key_read(self):
+        resolved = DIR + "/ssh_host_ed25519_key.pub"
+        self.prepare("read_config", b"example\n", resolved=resolved)
+        result = await self.success("read_config", path=CONFIG)
+        self.assert_commands("read_config", 3, resolved)
+        self.assertEqual(result["data"]["content"], "example\n")
 
     async def test_restricted_config(self):
         self.prepare("read_config", stat=fixture("files", "stat", "ubuntu2204"))
@@ -203,6 +211,15 @@ class FileTests(ToolCase):
             self.assertIn("server.key", names)
             self.assertEqual(result["data"]["total_count"], 3)
             self.assertEqual([gap["code"] for gap in result["gaps"]], ["PARSE_FAILED"])
+
+    async def test_directory_keeps_private_key_metadata(self):
+        self.prepare("list_directory", b"f\t123\t600\ta\tb\t0\tssh_host_ed25519_key\t\n")
+        result = await self.success("list_directory", path=DIR)
+        self.assert_commands("list_directory", 3)
+        entry, = result["data"]["entries"]
+        self.assertEqual(entry["name"], "ssh_host_ed25519_key")
+        self.assertEqual(entry["mode"], "600")
+        self.assertEqual(entry["size_bytes"], 123)
 
     async def test_directory_sort_before_limit(self):
         output = "".join(f"f\t1\t644\ta\tb\t0\t{i:04}\t\n" for i in range(1000, -1, -1))

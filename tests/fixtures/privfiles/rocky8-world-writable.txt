@@ -1,0 +1,2 @@
+d	777	example	example	/opt/example/tmp
+f	666	root	root	/etc/example.conf

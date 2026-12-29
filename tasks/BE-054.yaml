@@ -1,0 +1,43 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-054
+title: 0.4.2 合并后的测试对齐（sudo 拒绝缓存、时间同步命令数）
+owner: codex
+type: backend
+skills: [backend-testing]
+risk: low
+depends_on: [BE-050, BE-052, BE-053]
+contracts: [contracts/catalog.md]
+context_files: []
+description: |
+  BE-050（时间同步改为两条命令）与 BE-053（sudo 条目被拒后 600 秒内不重试，缓存在 Gateway 实例上）各自在独立 worktree 中完成，
+  合并到集成分支后全量测试有 4 项失败，都是测试的假设过时，不是产品缺陷：
+  - test_gateway.GatewayTests.test_all_commands_denied：断言命令数 9，现在 get_host_facts 多一条命令（10）。
+  - test_tools_accounts.AccountTests.test_unavailable_status、test_tools_network.NetworkTests.test_distros_and_sudo_fallback、
+    test_tools_sshd.SshdTests.test_file：同一个 Gateway 上先后多次调用，期望每次都重新尝试 sudo 条目；现在第一次被拒后进入缓存，后续调用不再执行该条目。
+  请只修改测试使其反映 0.4.2 的行为：需要"每次都尝试 sudo"的用例改为各用新的 Gateway（或注入可控时钟并推进超过 600 秒）；
+  不要修改 opslens/ 下的任何文件。若你认为某项失败反映的是产品缺陷，不要改测试去迁就它，在最终说明里写明。
+  完成后全量测试（python3 -m unittest discover -s tests -p "test_*.py"）必须通过；沙箱内无法运行的用例（需要 sshd 或 mcp）被跳过属正常。
+acceptance:
+  - 全量测试通过
+  - opslens/ 无改动
+scope:
+  allow:
+    - tests/test_gateway.py
+    - tests/test_tools_*.py
+  deny:
+    - opslens/**
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: all
+      run: python3 -m unittest discover -s tests -p "test_*.py"
+      timeout_sec: 600
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

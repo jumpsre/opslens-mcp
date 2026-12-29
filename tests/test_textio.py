@@ -1,6 +1,6 @@
 import unittest
 
-from opslens.textio import BinaryData, decode, select_lines, tail_lines
+from opslens.textio import BinaryData, decode, select_lines, strip_partial_lines, tail_lines
 
 
 class TextIOTests(unittest.TestCase):
@@ -12,6 +12,28 @@ class TextIOTests(unittest.TestCase):
         for data in (b"text\0", b"\xff"):
             with self.subTest(data=data), self.assertRaises(BinaryData):
                 decode(data)
+
+    def test_utf8_bom_only_at_start(self) -> None:
+        text = "配置=值\ufeff\n"
+        self.assertEqual(decode(text.encode("utf-8-sig")), (text, "utf-8"))
+        self.assertEqual(decode(b"\xef\xbb\xbf"), ("", "utf-8"))
+
+    def test_every_utf8_cut(self) -> None:
+        data = "第一行\n中文日志\r\n最后一行".encode()
+        for cut in range(len(data) + 1):
+            with self.subTest(cut=cut):
+                head = strip_partial_lines(data[:cut], first=False, last=True)
+                tail = strip_partial_lines(data[cut:], first=True, last=False)
+                complete, newline, _ = data[:cut].rpartition(b"\n")
+                self.assertEqual(decode(head), ((complete + newline).decode(), "utf-8"))
+                self.assertEqual(decode(tail), (data[cut:].partition(b"\n")[2].decode(), "utf-8"))
+
+    def test_partial_line_boundaries(self) -> None:
+        for data, expected in ((b"", b""), (b"part", b""), (b"a\nb", b""),
+                               (b"a\n\nb", b"\n"), (b"a\nb\r\n", b"b\r\n")):
+            with self.subTest(data=data):
+                self.assertEqual(strip_partial_lines(data, first=True, last=True), expected)
+                self.assertEqual(strip_partial_lines(data, first=False, last=False), data)
 
     def test_tail(self) -> None:
         for text, lines in (("", []), ("part", ["part"]), ("a\r\n\nb\n", ["a", "", "b"]),

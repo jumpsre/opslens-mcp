@@ -20,10 +20,7 @@ _NAMES = {
     ".my.cnf", ".htpasswd", "htpasswd", ".git-credentials", ".dockercfg", "credentials",
     "credentials.json", "kubeconfig", "admin.conf", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
 }
-_SUFFIXES = (
-    ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ppk", ".keytab",
-    ".gpg", "_rsa", "_ed25519",
-)
+_KEY_EXTENSIONS = {"pem", "key", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "keytab", "gpg"}
 
 
 def normalize(path: str) -> str:
@@ -43,7 +40,13 @@ def is_listable(path: str) -> bool:
 
 def is_secret_path(path: str) -> bool:
     name = path.rstrip("/").rsplit("/", 1)[-1].casefold()
-    return not is_listable(path) or name in _NAMES or name.endswith(_SUFFIXES) or "secret" in name
+    return (
+        not is_listable(path)
+        or name in _NAMES
+        or not _KEY_EXTENSIONS.isdisjoint(name.split(".")[1:])
+        or name.endswith(("_rsa", "_ed25519"))
+        or "secret" in name
+    )
 
 
 def check(host: HostConfig, tool: str, path: str) -> str:

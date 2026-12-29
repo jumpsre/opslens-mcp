@@ -76,6 +76,8 @@ class PathPolicyTests(unittest.TestCase):
             ".git-credentials .dockercfg credentials credentials.json kubeconfig admin.conf "
             "id_rsa id_dsa id_ecdsa id_ed25519 server.pem server.key a.p12 a.pfx a.jks a.keystore "
             "a.kdbx a.ppk a.keytab a.gpg a_rsa a_ed25519 mysecretfile"
+            " server.key.old server.key.bak ca.pem.old keystore.jks.20260101 my.keystore "
+            "x.p12.bak x.pfx.bak x.keystore.bak x.kdbx.bak x.ppk.bak x.keytab.bak x.gpg.bak"
         )
         for name in names.split():
             path = "/opt/app/" + name.upper()
@@ -87,6 +89,7 @@ class PathPolicyTests(unittest.TestCase):
                     with self.assertRaises(PathDenied):
                         check(ROOT, tool, path)
                 self.assertFalse(is_secret_path(path + "/x"))
-        for name in ("server.crt", "server.key.old", "shadow.bak", "credentials.txt", "a_rsa.pub"):
+        for name in ("server.crt", "keyboard.conf", "key.conf", "a.keyboard.bak", "shadow.bak",
+                     "credentials.txt", "a_rsa.pub", "a_ed25519.pub"):
             path = "/opt/app/" + name
             self.assertEqual(check(HOST, "read_config", path), path)

@@ -5,7 +5,7 @@ from pathlib import Path
 from contracts.validate import SCHEMAS, load, validate
 from opslens.parsers import ParseError
 from opslens.parsers.cluster import (
-    FRAGMENT_LAUNCHERS, HINTS, KNOWN_SOFTWARE, build_components, match_components, parse_secondary_addresses,
+    HINTS, KNOWN_SOFTWARE, build_components, match_components, parse_secondary_addresses,
 )
 from opslens.parsers.connections import parse_established
 from opslens.parsers.network import parse_ss
@@ -25,9 +25,15 @@ class ClusterTests(unittest.TestCase):
             match = ""
             if rule.comms:
                 match = "comm " + "、".join(f"`{name}`" for name in rule.comms)
-            if rule.fragment_comm:
+            if len(rule.fragment_comms) == 2:
+                self.assertFalse(rule.comms)
+                exact, prefix = rule.fragment_comms
+                self.assertTrue(prefix.endswith("*"))
+                match = f"comm 为 `{exact}`，或 comm 以 `{prefix[:-1]}` 开头且"
+            elif rule.fragment_comms:
+                launcher, = rule.fragment_comms
                 match += "，或 " if match else "comm "
-                match += f"`{rule.fragment_comm}` 且"
+                match += f"`{launcher}` 且"
             if rule.fragments:
                 match += "命令行含 " + " 或 ".join(f"`{part}`" for part in rule.fragments)
             rows.append(f"| `{rule.name}` | {rule.category} | {match} |")
@@ -46,18 +52,17 @@ class ClusterTests(unittest.TestCase):
                     self.assertNotIn(rule.name, names(comm + "-test", comm))
                 for fragment in rule.fragments:
                     command = f"/example/{fragment}.jar --test"
-                    launcher = "python3" if rule.name == "patroni" else "java"
-                    self.assertIn(rule.name, names(rule.fragment_comm or launcher, command))
-                    if rule.fragment_comm:
+                    self.assertNotIn(rule.name, names("grep", command))
+                    if "java" not in rule.fragment_comms:
                         self.assertNotIn(rule.name, names("java", command))
-                        self.assertNotIn(rule.name, names(rule.fragment_comm, "other"))
+                    for pattern in rule.fragment_comms:
+                        launcher = pattern.replace("*", "3")
+                        self.assertIn(rule.name, names(launcher, command))
+                        self.assertNotIn(rule.name, names(launcher, "other"))
         self.assertEqual(names("java", "unrelated"), {})
 
     def test_java_references_in_unrelated_commands(self):
         java = {"kafka", "rocketmq", "zookeeper", "nacos", "elasticsearch"}
-        self.assertEqual(FRAGMENT_LAUNCHERS, {
-            **dict.fromkeys(java, ("java",)), "patroni": ("python*", "patroni"),
-        })
         references = (
             "kafka.Kafka NamesrvStartup BrokerStartup QuorumPeerMain nacos-server.jar "
             "com.alibaba.nacos org.elasticsearch --cluster-enabled --wsrep --server-id"
@@ -67,6 +72,7 @@ class ClusterTests(unittest.TestCase):
             for pid, comm in enumerate(("bash", "grep", "python3", "vim", "java-helper"), 1)
         ]
         self.assertEqual(match_components(processes), {})
+        self.assertEqual(set(match_components([dict(pid=9, comm="java", cmdline=references)])), java)
         processes.append(dict(pid=10, comm="java", cmdline="java org.example.QuorumPeerMain"))
         components = build_components(processes, [], [], cmdline_redactor=str, include_hints=True)
         self.assertEqual(components, [dict(name="zookeeper", category="coordination", pids=[10],

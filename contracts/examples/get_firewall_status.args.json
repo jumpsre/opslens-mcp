@@ -1,0 +1,18 @@
+{
+  "tool": "get_firewall_status",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "table": "filter"
+    },
+    {},
+    {
+      "host_id": "app-01\n"
+    }
+  ]
+}

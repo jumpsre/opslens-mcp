@@ -1,0 +1,32 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_pending_updates",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "package_manager": "apt",
+    "cache_age_hours": 30.5,
+    "total_count": 2,
+    "security_count": 1,
+    "reboot_required": true,
+    "packages": [
+      {
+        "name": "openssl",
+        "current": "3.0.13-0ubuntu3.4",
+        "candidate": "3.0.13-0ubuntu3.5",
+        "security": true
+      },
+      {
+        "name": "vim",
+        "current": "2:9.1.0016-1ubuntu7.5",
+        "candidate": "2:9.1.0016-1ubuntu7.6",
+        "security": false
+      }
+    ]
+  }
+}

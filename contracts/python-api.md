@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.3.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.4.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -121,7 +121,8 @@ def run(config: Config) -> None      # 阻塞运行 stdio MCP 服务，直到客
 | `opslens serve [--config PATH]` | 启动 stdio MCP 服务 | 配置错误为 2 |
 | `opslens check-host HOST_ID [--config PATH] [--json]` | 接入检查：连通、主机指纹、账户所属组、是否有通用 sudo、各 sudo 条目是否可用 | 全部通过 0，有不通过 1，配置错误 2 |
 | `opslens audit [--since ISO8601] [--host HOST_ID] [--json]` | 列出审计记录 | 0 |
-| `opslens report SNAPSHOT.json` | 生成 Markdown 报告（M3 扩展） | 0 |
+| `opslens evidence show EVIDENCE_ID [--json]` | 显示一条证据（返回给模型的同一份已脱敏结果）及其摘要是否与存储的 sha256 一致 | 找到 0；不存在或已过期 1 |
+| `opslens evidence export --out FILE [--since ISO8601] [--host HOST_ID] [--ids ID,ID…]` | 把证据导出为一个 JSON 文件（每条含 `evidence_id`、`request_id`、`tool`、`host_id`、`observed_at`、`sha256`、`payload`），供附在报告后面核对。文件以 0600 创建，已存在则拒绝覆盖 | 0；无匹配 1 |
 
 `--config` 缺省读环境变量 `OPSLENS_CONFIG`，再缺省为 `~/.config/opslens/config.toml`。
 
@@ -178,3 +179,95 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 ### `opslens.gateway`
 - `_error` 的原因白名单扩充为 `contracts/errors.md` 的"原因"表。
 - 被取消的调用应尽力写入审计 `END`（状态 `CANCELLED`，不属于对外错误码，仅出现在审计中）后再向上传播取消；写不进去时保持只有 `START`。
+
+## 0.4.0 新增（M3）
+
+报告由模型按 Skill 的模板撰写；原计划的 `opslens report` 子命令不做，改为 `opslens evidence`（见上表），让报告引用的证据编号可以脱离对话被核对。
+
+### `opslens.catalog`
+- `ENTRIES` 增加 `contracts/catalog.md` 的 M3 命令表全部条目；`priv.setid`、`priv.world_writable` 的 `timeout_s` 为 30。
+
+### `opslens.policy`
+- `tool_allowed`、`withhold_fields` 扩展到 M3 工具，取值见 `docs/spec/09-api-contracts.md` 的"敏感级别对 M3 工具的影响"。
+
+### `opslens.pathpolicy`
+- `check` 接受 `summarize_access_log`，规则与 `read_log` 相同。
+
+### `opslens.audit`
+- `AuditStore.get_evidence(evidence_id) -> dict | None`、`AuditStore.list_evidence(since=None, host_id=None, ids=None, limit=10000) -> list[dict]`：只读，返回未过期的证据行。
+
+### 解析与判定规则（实现须遵守，测试须覆盖）
+
+**账户（`get_accounts`）**
+- `can_login`：登录 shell 的 basename 不是 `nologin`、`false`、`sync`、`shutdown`、`halt`，且 shell 非空。
+- `system`：UID 在 1 到 999 之间（UID 0 不算系统账户）。
+- 高权限组：`root`、`wheel`、`sudo`、`admin`、`docker`、`disk`、`lxd`、`shadow`、`adm`、`systemd-journal`。`privileged_groups` 只列出存在且有成员的组；成员包含以该组为主组的账户。
+- 口令状态只取自 `acct.lslogins_sudo` 的 `PWD-EMPTY`、`PWD-LOCK`、`PWD-CHANGE`、`PWD-MAX`（`--export` 输出为 `KEY="value"` 形式）；该条目不可用时四个字段一律为 `null`，`password_status_available` 为 `false`，并记 `PERMISSION_DENIED`（被拒）或 `UNSUPPORTED`（程序不存在）缺口。
+- 不返回 GECOS（可能含个人信息）。超过 2000 个账户时截断并记 `TRUNCATED`。
+
+**sudo 规则（`get_sudo_rules`）**
+- 输入是 `cvtsudoers -f json` 的 JSON：`User_Specs[].User_List`、`Host_List`、`Cmnd_Specs[]`（`runasusers`、`runasgroups`、`Options`、`Commands`），以及 `Defaults`、`User_Aliases`、`Cmnd_Aliases`、`Runas_Aliases`、`Host_Aliases`。
+- 每个 `Cmnd_Spec` 展开为一条规则。主体写法：用户为用户名，组为 `%组名`，非 Unix 组为 `%:组名`，网络组为 `+名称`，别名展开为其成员（展开失败时保留别名名称）。
+- `nopasswd`：`Options` 中 `authenticate` 为 `false`。`run_as` 缺省为 `["root"]`。取反的条目保留前缀 `!`。
+- `unrestricted`：存在命令为 `ALL` 的规则的主体；`nopasswd_unrestricted`：其中 `nopasswd` 为真的主体。
+- 规则超过 500 条、单条命令超过 200 个或 500 个字符时截断并记 `TRUNCATED`；摘要两个列表基于截断前的全部规则计算。
+
+**sshd 配置（`get_sshd_config`）**
+- 只返回下列键（小写）：`port`、`listenaddress`、`addressfamily`、`permitrootlogin`、`passwordauthentication`、`permitemptypasswords`、`pubkeyauthentication`、`kbdinteractiveauthentication`、`challengeresponseauthentication`、`hostbasedauthentication`、`gssapiauthentication`、`usepam`、`authenticationmethods`、`authorizedkeysfile`、`allowusers`、`allowgroups`、`denyusers`、`denygroups`、`maxauthtries`、`maxsessions`、`maxstartups`、`logingracetime`、`clientaliveinterval`、`clientalivecountmax`、`x11forwarding`、`allowtcpforwarding`、`allowagentforwarding`、`gatewayports`、`permittunnel`、`permituserenvironment`、`strictmodes`、`ignorerhosts`、`usedns`、`loglevel`、`banner`、`ciphers`、`macs`、`kexalgorithms`、`hostkeyalgorithms`、`pubkeyacceptedalgorithms`、`subsystem`、`protocol`。
+- 可重复的键（`port`、`listenaddress`、`allowusers`、`allowgroups`、`denyusers`、`denygroups`、`authorizedkeysfile`、`subsystem`）始终为列表；逗号分隔的算法列表（`ciphers`、`macs`、`kexalgorithms`、`hostkeyalgorithms`、`pubkeyacceptedalgorithms`）拆成列表；其余为字符串。
+- `source=file` 时按 sshd_config 语法解析（忽略注释；键不区分大小写；`Match` 块之后的内容忽略，因为它只对部分连接生效），并记一条缺口（`UNSUPPORTED`，field 为 `settings`，detail 说明未解析默认值与 Include）。
+
+**特权文件（`list_privileged_files`）**
+- `setuid`：权限含 4000；`setgid`：含 2000。`mode` 为 4 位八进制字符串。
+- `common`：文件名（basename）在下列集合中且属主为 root：`passwd`、`chsh`、`chfn`、`chage`、`gpasswd`、`newgrp`、`expiry`、`su`、`sudo`、`sudoedit`、`mount`、`umount`、`fusermount`、`fusermount3`、`ping`、`ping6`、`pkexec`、`crontab`、`at`、`wall`、`write`、`ssh-agent`、`ssh-keysign`、`unix_chkpwd`、`unix_update`、`pam_timestamp_check`、`dbus-daemon-launch-helper`、`polkit-agent-helper-1`、`userhelper`、`usernetctl`、`staprun`、`locate`、`plocate`、`mlocate`、`snap-confine`、`Xorg.wrap`、`chrome-sandbox`、`newuidmap`、`newgidmap`、`mount.nfs`、`mount.cifs`、`utempter`、`lockfile`、`postdrop`、`postqueue`、`cockpit-session`。
+- 两个列表各自按路径排序、最多 1000 条，超出记 `TRUNCATED`；`*_count` 为截断前的数量。命令超时或被截断时使用已取得的完整行并记缺口。
+
+**待装更新（`get_pending_updates`）**
+- `Inst <包名> [<当前版本>] (<候选版本> <来源> [<架构>])`；当前版本缺失（新装的依赖）为 `null`。来源字段含 `-security` 或 `Debian-Security` 即 `security=true`。
+- `cache_age_hours`：当前时间减 `upd.apt_cache` 的时间戳，保留 1 位小数；取不到为 `null` 并记缺口。时钟可注入。
+
+**集群取证（`get_cluster_evidence`）**
+- 已知软件表（按程序名 `comm` 匹配；Java 类按命令行中的类名或 jar 名匹配）：
+
+| name | category | 匹配 |
+|---|---|---|
+| `keepalived` | virtual-ip | comm `keepalived` |
+| `haproxy` | load-balancer | comm `haproxy` |
+| `nginx` | load-balancer | comm `nginx` |
+| `envoy` | load-balancer | comm `envoy` |
+| `pacemaker` | cluster-manager | comm `pacemakerd`、`pacemaker-controld`、`crmd` |
+| `corosync` | cluster-manager | comm `corosync` |
+| `patroni` | cluster-manager | 命令行含 `patroni` |
+| `mysql` | database | comm `mysqld`、`mariadbd` |
+| `postgres` | database | comm `postgres`、`postmaster` |
+| `mongodb` | database | comm `mongod`、`mongos` |
+| `redis` | cache | comm `redis-server` |
+| `redis-sentinel` | cache | comm `redis-sentinel`，或 `redis-server` 且命令行含 `[sentinel]` |
+| `memcached` | cache | comm `memcached` |
+| `kafka` | queue | 命令行含 `kafka.Kafka` |
+| `rabbitmq` | queue | comm `beam.smp` 且命令行含 `rabbit` |
+| `rocketmq` | queue | 命令行含 `NamesrvStartup` 或 `BrokerStartup` |
+| `zookeeper` | coordination | 命令行含 `QuorumPeerMain` |
+| `etcd` | coordination | comm `etcd` |
+| `consul` | coordination | comm `consul` |
+| `nacos` | registry | 命令行含 `nacos-server` 或 `com.alibaba.nacos` |
+| `elasticsearch` | search | 命令行含 `org.elasticsearch` |
+| `kubernetes` | orchestration | comm `kubelet`、`kube-apiserver`、`kube-controller`、`kube-scheduler`、`kube-proxy` |
+| `minio` | storage | comm `minio` |
+| `ceph` | storage | comm `ceph-mon`、`ceph-osd`、`ceph-mgr` |
+
+- 同一 `name` 的多个进程合并为一个组件：`pids` 排序；`units` 为这些进程的 systemd 单元（去重，忽略 `session-*.scope`、`user@*.service`）；`listening_ports` 为这些 pid 持有的监听端口（需监听归属；未归属时为空并记缺口）。
+- `peers`：这些 pid 的出站连接按 (对端地址, 对端端口) 计数；入站连接（本地端口属于该组件的监听端口）按 (对端地址, 本地端口) 计数。回环地址的连接不计入。`same_service`：出站时对端端口等于该组件任一监听端口；入站时恒为 `false`。每个组件最多 50 条，按 count 降序。
+- `peer_attribution`：连接与监听都经 sudo 取得为 `full`；否则有 pid 的为 `partial`、没有的为 `none`，并记 `PERMISSION_DENIED` 缺口。
+- `hints`：在命令行（脱敏后）中出现下列片段时给出固定句式 `command line contains <片段>`：`--cluster-enabled`、`--replicaof`、`--slaveof`、`--sentinel`、`--initial-cluster`、`--join`、`--wsrep`、`--replSet`、`--server-id`、`-Dzookeeper`、`--cluster-init`、`--retry-join`。主机为 `restricted` 时 `hints` 为空并记 `WITHHELD_BY_POLICY`。
+- `secondary_addresses`：`ip -o addr show` 中带 `secondary` 标志的地址，以及主网卡（非 `lo`、`docker*`、`veth*`、`br-*`、`cni*`、`flannel*`、`cali*`、`tun*`、`tap*`、`virbr*`）上同一地址族的第二个及以后的全局地址。
+
+**访问日志统计（`summarize_access_log`）**
+- 流程与 `read_log` 相同到取得文本为止（路径策略、`file.tail`、字节级去除不完整首行、解码）。**不返回任何原始日志行。**
+- 行格式：`<客户端> <ident> <user> [<时间>] "<方法> <目标> <协议>" <状态> <字节数>`（common），后面可有 `"<referer>" "<user-agent>"`（combined），再后面可有若干附加字段。附加字段中第一个形如 `0.123` 的小数视为请求耗时（秒）。
+- 可解析行不足总行数的一半 → `UNSUPPORTED`（`log_format_unsupported`）。有 referer 与 user-agent 的行占多数则 `format` 为 `combined`，否则 `common`。
+- `top_paths`：目标去掉 `?` 及之后的部分，再经 `redact_text`，截断到 200 个字符；按 count 降序取 `top` 个（默认 10）。`errors_5xx` 为该路径的 5xx 次数。
+- `top_clients`：按客户端地址计数取 `top` 个。`methods`：按方法计数，方法不是大写字母组成的计入 `OTHER`。
+- `first_timestamp`、`last_timestamp`：首尾可解析行的时间原文。`window_seconds`：两者之差（时间格式 `%d/%b/%Y:%H:%M:%S %z`；解析失败为 `null`）。`requests_per_minute`：`average` 为 parsed_lines ÷ (window_seconds ÷ 60)，保留 1 位小数，窗口不足 60 秒时为 `null`；`peak` 为按分钟分桶的最大值。
+- `request_time`：有耗时字段的行达到可解析行的一半时给出毫秒的 p50、p95、max，否则为 `null`。
+- `truncated`：文件大于 1 MiB（统计只覆盖末尾部分）。

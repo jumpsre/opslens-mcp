@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "any_active",
+    "services"
+  ],
+  "properties": {
+    "any_active": {
+      "type": "boolean"
+    },
+    "services": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "active",
+          "enabled"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              "firewalld",
+              "ufw",
+              "nftables",
+              "iptables",
+              "ip6tables"
+            ]
+          },
+          "active": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

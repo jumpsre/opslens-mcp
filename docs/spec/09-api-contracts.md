@@ -1,7 +1,7 @@
 <!-- ccx-template: 09 | 档位: S M L | 必需（S 档可只描述 CLI/库的公开接口） -->
 # 09 API 与接口契约
 
-- 契约版本：v0.3.2　冻结日期：2026-12-29（M1、M2 范围）
+- 契约版本：v0.4.0　冻结日期：2026-12-29（M1、M2、M3 范围）
 - 校验命令：`python3 contracts/validate.py`
 
 ## 与模板的偏离
@@ -70,7 +70,29 @@ M2（0.3.0 冻结）：
 
 `get_runtime_info` 已从计划中移除：它只是解析命令行里的 JVM 参数，模型拿到 `get_process_detail` 的命令行后可以自己完成。
 
-M3 的 8 个工具在 `tools.json` 中以 `planned` 登记了名称和用途，M3 开始时补充模式并冻结（属兼容变更）。
+M3（0.4.0 冻结）：
+
+| 工具 | 参数 | 说明 | 所需权限 |
+|---|---|---|---|
+| `get_accounts` | `host_id` | 本地账户、可登录性、高权限组成员、口令状态 | 口令状态需 sudo 规则；没有时相关字段为 `null` |
+| `get_sudo_rules` | `host_id` | 全部 sudo 授权，谁有通用 sudo、谁免密 | sudo 规则（必需） |
+| `get_sshd_config` | `host_id` | 安全相关的 sshd 设置 | 生效配置需 sudo 规则；否则读配置文件原文 |
+| `get_firewall_status` | `host_id` | 防火墙服务是否运行、是否自启 | 无。**不含规则**（所需 sudo 命令未获批准） |
+| `list_privileged_files` | `host_id` | set-uid/set-gid 程序、全局可写的文件与目录 | 无 |
+| `get_pending_updates` | `host_id` | 待装更新、安全更新数量、是否需要重启 | 无。**仅 apt 系**（RHEL 系所需 sudo 命令未获批准） |
+| `get_cluster_evidence` | `host_id` | 集群软件的进程、端口、对端连接、疑似 VIP | 对端归属需已有的两条 `ss` sudo 规则 |
+| `summarize_access_log` | `host_id`、`path`、`top?` | 访问日志末尾 1 MiB 的流量统计，不返回原始行 | 路径在 `log_paths` 内 |
+
+原计划的 `get_firewall_rules` 更名为 `get_firewall_status`，以如实反映它只报告服务状态。
+
+敏感级别对 M3 工具的影响：
+
+| 工具 | `standard` | `restricted` | `metadata_only` |
+|---|---|---|---|
+| `get_firewall_status`、`get_pending_updates` | 完整 | 完整 | 完整 |
+| `get_accounts`、`get_sudo_rules`、`get_sshd_config`、`list_privileged_files` | 完整 | 完整 | `DENIED` |
+| `get_cluster_evidence` | 完整，命令行线索来自脱敏后的命令行 | `hints` 为空，记 `WITHHELD_BY_POLICY` | `DENIED` |
+| `summarize_access_log` | 完整 | `DENIED` | `DENIED` |
 
 敏感级别对 M2 工具的影响：
 
@@ -112,4 +134,5 @@ M3 的 8 个工具在 `tools.json` 中以 `planned` 登记了名称和用途，M
 | 0.2.2 | 2026-12-29 | 第一波审核用真实输出验证后的修正：`ps` 列表去掉定宽程序名列并新增 `proc.comm`；参数正则按 ECMA 语义（结尾 `$` 不放过换行）；脱敏键名规范化、补充键名与按程序启用的短选项；`active_since` 的时区说明 | 否（收紧了参数校验，但被拒的只有带结尾换行的值） | Claude（无新增 sudo 命令） |
 | 0.3.0 | 2026-12-29 | M2：冻结 11 个工具；命令目录新增 M2 命令表与路径策略；占位符可嵌入参数；错误原因白名单；文本脱敏规则扩充；移除计划中的 `get_runtime_info`；修订审计主体来源、`labels` 键校验、解析异常统一。**新增 3 条 sudo 命令**：`ss -H -tnp state established`、`find /var/spool/cron -type f`、`docker ps -a --no-trunc --format json` | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.1 | 2026-12-29 | BE-021 审核后的修正：按字节截取的文本在解码前先去掉不完整的首行/末行（否则大于 1 MiB 的中文日志会被误判为二进制）；去掉 UTF-8 BOM；拒绝清单的扩展名规则覆盖密钥文件的备份副本（`server.key.bak`） | 否（拒绝清单略有收紧） | Claude（无新增 sudo 命令） |
+| 0.4.0 | 2026-12-29 | M3：冻结 8 个工具；命令目录新增 M3 命令表；各工具的解析与判定规则；错误原因 3 项；CLI 以 `evidence` 子命令取代原计划的 `report`；`get_firewall_rules` 更名为 `get_firewall_status`。**新增 3 条 sudo 命令**：`lslogins -p -a --export`、`cvtsudoers -f json /etc/sudoers`、`sshd -T`。防火墙规则与 RHEL 系补丁所需的 sudo 命令未获批准，不包含 | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.2 | 2026-12-29 | 修正 `read_config` 的说明：二进制文件返回 `UNSUPPORTED`（`binary_file`），不是 `content` 为空。仅改说明文字，由 Codex 在 BE-027 中提出 | 否 | Claude |

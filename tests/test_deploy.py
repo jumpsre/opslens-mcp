@@ -8,7 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "deploy" / "sudoers.d" / "opslens-ro"
 CATALOG = ROOT / "contracts" / "catalog.md"
-BIN_DIRS = ("/usr/sbin", "/usr/bin", "/sbin", "/bin")
+# Where each program may live, per contracts/catalog.md.
+BIN_DIRS = {
+    "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
+    "find": ("/bin", "/usr/bin"),
+    "docker": ("/bin", "/usr/bin", "/usr/local/bin"),
+}
 
 
 def catalog_sudo_commands():
@@ -40,8 +45,15 @@ class Deploy(unittest.TestCase):
         self.assertIn("ss -H -lntup", catalog_sudo_commands())
 
     def test_rules_match_catalog(self):
-        expected = {f"{d}/{c}" for c in catalog_sudo_commands() for d in BIN_DIRS}
+        commands = catalog_sudo_commands()
+        self.assertEqual({c.split()[0] for c in commands}, set(BIN_DIRS))
+        expected = {f"{d}/{c}" for c in commands for d in BIN_DIRS[c.split()[0]]}
         self.assertEqual({command for _, command in template_rules()}, expected)
+
+    def test_m2_commands_present(self):
+        self.assertEqual(catalog_sudo_commands(), {
+            "ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f",
+            "docker ps -a --no-trunc --format json"})
 
     def test_single_dedicated_user(self):
         self.assertEqual({user for user, _ in template_rules()}, {"opslens-ro"})
@@ -53,12 +65,14 @@ class Deploy(unittest.TestCase):
             self.assertNotEqual(command, "ALL")
             self.assertNotIn("ALL", command.split())
 
-    def test_defaults_match_contract_block(self):
-        # Path order differs from the contract block on purpose; rule equality is checked above.
-        block = re.search(r"## sudoers 模板内容（M1）\n```\n(.*?)```", CATALOG.read_text(encoding="utf-8"), re.S)
-        defaults = [line for line in block.group(1).splitlines() if line.startswith("Defaults")]
-        ours = [line for line in TEMPLATE.read_text(encoding="utf-8").splitlines() if line.startswith("Defaults")]
-        self.assertEqual(ours, defaults)
+    def test_template_is_the_contract_block(self):
+        block = re.search(r"## sudoers 模板内容\n```\n(.*?)```", CATALOG.read_text(encoding="utf-8"), re.S)
+        self.assertEqual(TEMPLATE.read_text(encoding="utf-8"), block.group(1))
+
+    def test_no_sudoers_special_characters_in_commands(self):
+        # ',', ':', '=' and '\\' would need escaping in sudoers and change what is matched.
+        for _, command in template_rules():
+            self.assertIsNone(re.search(r"[:=\\\\]", command), command)
 
     def test_visudo_syntax(self):
         visudo = shutil.which("visudo") or "/usr/sbin/visudo"

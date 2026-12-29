@@ -1,6 +1,6 @@
 # 目标机接入与撤销
 
-读者：目标机管理员和运行 OpsLens 的运维人员。接入一台目标机只需要三样东西：一个只读账户、一条公钥、一份 sudoers 文件。目标机上不安装任何 OpsLens 组件，不常驻进程，不开端口。
+读者：目标机管理员和运行 OpsLens 的运维人员。接入一台目标机只需要三样东西：一个只读账户、一条公钥、一份 sudoers 文件（可选）。目标机上不安装任何 OpsLens 组件，不常驻进程，不开端口。
 
 下文账户名用 `opslens-ro`。要用其他名字，见[使用其他账户名](#使用其他账户名)。
 
@@ -21,8 +21,9 @@ ssh-keygen -t ed25519 -f ~/.ssh/opslens_ro_ed25519 -C opslens-ro
 sudo useradd --create-home --shell /bin/bash opslens-ro
 sudo passwd --lock opslens-ro
 
-# 可选：允许读系统日志（M2 的日志工具需要）
-sudo usermod -aG adm,systemd-journal opslens-ro    # RHEL 系没有 adm 组时只加 systemd-journal
+# 可选：允许读日志（read_journal、read_log 需要）。这两个组只授予读权限
+sudo usermod -aG systemd-journal opslens-ro    # 读 journal
+sudo usermod -aG adm opslens-ro                # 读 /var/log 下的多数文件；RHEL 系没有 adm 组，跳过这一行
 
 # 放置公钥。restrict 关闭端口转发、X11、agent 转发和伪终端
 sudo install -d -m 0700 -o opslens-ro -g opslens-ro /home/opslens-ro/.ssh
@@ -38,17 +39,28 @@ sudo chmod 0600 /home/opslens-ro/.ssh/authorized_keys
 
 ## 三、放置 sudoers 文件（管理员执行，可选但建议）
 
-没有这份文件，OpsLens 仍可工作，但 `list_listeners` 只能看到端口，看不到其他用户进程的归属，结果会标记为不完整。
+没有这份文件，OpsLens 仍可工作，但下表的工具只能给出不完整的结果，并会在结果中说明原因。
 
 把仓库中的 [`deploy/sudoers.d/opslens-ro`](../deploy/sudoers.d/opslens-ro) 复制到目标机后：
 
 ```bash
 sudo visudo -cf ./opslens-ro                                  # 先做语法检查，必须显示 parsed OK
 sudo install -m 0440 -o root -g root ./opslens-ro /etc/sudoers.d/opslens-ro
-sudo -l -U opslens-ro                                         # 确认只列出 ss -H -lntup
+sudo -l -U opslens-ro                                         # 确认只列出下表的四条命令
 ```
 
-这份文件只授权一条参数写死的只读命令 `ss -H -lntup`（列出监听套接字及其进程），按不同发行版列了四个路径。它不含通配符，不授权任何可以读文件、起子进程或修改系统的程序。请不要在里面追加其他命令；OpsLens 后续版本需要新命令时会随版本更新这份模板，并在变更记录中说明。
+模板一共授权四条命令，每条的参数都是写死的。sudo 要求参数逐字相同，所以无法在这些命令后面追加任何参数。
+
+| 命令 | 用于 | 没有它时 |
+|---|---|---|
+| `ss -H -lntup` | 监听端口归属到进程 | 只能看到端口，其他用户进程的归属为空 |
+| `ss -H -tnp state established` | 已建立的连接归属到进程（核对依赖关系） | 只有地址和端口，看不出是哪个应用的连接 |
+| `find /var/spool/cron -type f` | 列出哪些用户有个人 crontab（只取文件名，不读内容） | 个人 crontab 不可见，只能看到系统级 cron 和定时器 |
+| `docker ps -a --no-trunc --format json` | 容器清单 | 容器工具返回权限不足 |
+
+**每条规则可以单独删除。** 模板里每条命令独占一行并带注释，不想授权哪条就删掉那一行；对应的工具会降级，其他工具不受影响。没装 Docker 的主机可以删掉最后一行。
+
+模板不含通配符，不授权任何可以读任意文件、起子进程或修改系统的程序。请不要在里面追加其他命令；OpsLens 后续版本需要新命令时会随版本更新这份模板，并在变更记录中说明。
 
 ## 四、在工作站上登记主机指纹
 
@@ -82,9 +94,25 @@ sudo = true
 [hosts.app-01]
 address = "192.0.2.11"
 labels = { env = "prod", system = "orders" }
+read_paths = ["/etc/nginx", "/opt/orders/conf"]      # 允许读取配置的目录
+log_paths = ["/var/log/nginx", "/opt/orders/logs"]   # 允许读取日志的目录
 ```
 
 没放 sudoers 文件的主机写 `sudo = false`，OpsLens 就不会在这台机器上尝试 sudo。
+
+### 放行哪些目录
+
+`read_config`、`read_log`、`list_directory` 只能访问 `read_paths` 和 `log_paths` 里列出的目录及其子目录。两项都不写，这三个工具对该主机就不可用。
+
+- **按应用逐个放行**，写到具体的配置目录和日志目录，不要写 `/`、`/etc`、`/home`、`/var` 这样的大范围。
+- 放行的是目录前缀：`/etc/nginx` 放行 `/etc/nginx/conf.d/a.conf`，不放行 `/etc/nginx-old`。
+- 符号链接会被解析后再检查一次，指向放行目录之外的链接读不到。
+- 下面这些即使在放行目录里也读不到内容（`list_directory` 仍会列出它们的名字和权限）：
+  私钥和证书库（`*.pem`、`*.key`、`*.p12`、`*.jks`、`id_rsa` 等）、`shadow`、`.htpasswd`、`.pgpass`、`.my.cnf`、`credentials`、`kubeconfig`、
+  名字里带 `secret` 的文件，以及 `.ssh`、`.aws`、`.kube`、`.docker`、`secrets` 目录下的一切。完整清单见 [`contracts/catalog.md`](../contracts/catalog.md) 的"路径策略"。
+- 普通配置文件（包括 `.env`、`application.properties`）可以读，其中的口令会被遮盖。遮盖基于模式匹配，不能保证没有遗漏：
+  **拿不准的目录不要放行**，敏感主机用 `sensitivity = "restricted"`，这样只返回文件的元数据，不返回任何内容和日志。
+- 只读账户本身读不了的文件，放行了也读不到。应用日志通常需要把账户加入应用的组，或由管理员调整日志目录的组权限。
 
 配置文件不含任何密钥，但不能被其他用户写入：
 
@@ -105,7 +133,8 @@ opslens check-host app-01
 | groups | 不属于任何高权限组 | 把账户移出该组 |
 | home | 家目录不可被组或其他用户写入 | `chmod go-w` |
 | sudo-rules | 没有通用 sudo，也没有模板之外的命令 | 删除多余的 sudo 规则 |
-| sudo-ss | `sudo -n ss -H -lntup` 可用 | 仅警告：见第三步，或把该主机设为 `sudo = false` |
+| sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker | 四条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
+| log-groups | 账户在 `systemd-journal` 与 `adm` 组 | 仅警告：`read_journal` 或 `/var/log` 下的日志读不到。RHEL 系没有 `adm` 组属正常 |
 
 任何一项不通过，命令以退出码 1 结束。先修正再使用。
 
@@ -125,7 +154,9 @@ sudo rm /home/opslens-ro/.ssh/authorized_keys     # 只撤销密钥
 sudo userdel --remove opslens-ro                   # 或者连账户一起删除
 ```
 
-之后 OpsLens 对这台主机的调用会返回 `UNAVAILABLE`。它没有任何备用凭据或回退路径。在工作站上从 `config.toml` 删除该主机，并从 `known_hosts` 删除对应行：
+之后 OpsLens 对这台主机的新连接会返回 `UNAVAILABLE`。它没有任何备用凭据或回退路径。
+
+注意连接复用：OpsLens 会把到每台主机的 SSH 连接保持 60 秒供后续命令复用。撤销密钥或修改 `known_hosts` 后，已建立的连接最多还能用 60 秒。需要立即断开时，在工作站上删除 `~/.local/state/opslens/cm/` 下的文件。在工作站上从 `config.toml` 删除该主机，并从 `known_hosts` 删除对应行：
 
 ```bash
 ssh-keygen -R 192.0.2.11 -f ~/.config/opslens/known_hosts
@@ -143,12 +174,12 @@ ssh-keygen -R 192.0.2.11 -f ~/.config/opslens/known_hosts
 
 ## 这个账户能看到什么
 
-只读账户不等于看不到敏感信息。它能读取所有全局可读的文件，能看到所有进程的命令行（除非系统以 `hidepid` 挂载 `/proc`）。OpsLens 在返回给大模型之前会遮盖命令行中的口令和令牌，但遮盖基于模式匹配，不能保证识别所有格式。对敏感主机，在配置中设置：
+只读账户不等于看不到敏感信息。它能读取所有全局可读的文件，能看到所有进程的命令行（除非系统以 `hidepid` 挂载 `/proc`）。OpsLens 自己只读取你放行的目录，并在返回给大模型之前遮盖命令行、配置和日志中的口令与令牌，但遮盖基于模式匹配，不能保证识别所有格式。对敏感主机，在配置中设置：
 
 ```toml
 [hosts.db-01]
 address = "192.0.2.40"
-sensitivity = "restricted"     # 不返回命令行和启动命令，只返回程序名
+sensitivity = "restricted"     # 不返回命令行、启动命令、文件内容和日志
 ```
 
 三个级别的区别见 [`docs/spec/12-security.md`](spec/12-security.md)。

@@ -1,0 +1,38 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_directory",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "path": "/opt/orders/conf",
+    "resolved_path": "/opt/orders/conf",
+    "total_count": 2,
+    "entries": [
+      {
+        "name": "application.properties",
+        "type": "file",
+        "size_bytes": 214,
+        "mode": "0640",
+        "owner": "orders",
+        "group": "orders",
+        "mtime": "2026-12-20T03:15:00Z",
+        "link_target": null
+      },
+      {
+        "name": "logback.xml",
+        "type": "symlink",
+        "size_bytes": 24,
+        "mode": "0777",
+        "owner": "root",
+        "group": "root",
+        "mtime": "2026-11-02T08:00:00Z",
+        "link_target": "/etc/orders/logback.xml"
+      }
+    ]
+  }
+}

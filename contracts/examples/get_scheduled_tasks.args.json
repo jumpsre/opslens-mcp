@@ -1,0 +1,18 @@
+{
+  "tool": "get_scheduled_tasks",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "user": "root"
+    },
+    {},
+    {
+      "host_id": "app-01\n"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.2.2。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.3.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -14,7 +14,7 @@
    env LC_ALL=C timeout -k 2 <秒> <命令...>
    ```
    sudo 条目为 `env LC_ALL=C timeout -k 2 <秒> sudo -n <命令...>`。`sudo -n` 之后的部分必须与下表逐字相同。
-3. **占位符**只有下表列出的 `{unit}` 和 `{pids}`，填入前按给定规则校验。其余部分是常量。
+3. **占位符**只有"占位符校验"一节列出的那些，填入前按给定规则校验，其余部分是常量。占位符可以是独立参数（`{unit}`），也可以嵌在参数内部（`/proc/{pid}/limits`、`--since=-{minutes}min`）；替换后的每个参数仍整体经 `shlex.quote` 引用。
 4. **命令名不带路径**，由目标机的 `PATH`（sudo 时为 `secure_path`）解析；sudoers 模板列出各发行版的绝对路径。
 5. **限制**：每条命令默认远端超时 10 秒、输出上限 1 MiB；超出上限即终止读取并记 `TRUNCATED`。同一主机的命令串行执行；全局并发见配置。
 6. **退出码**：`124`/`137` → 超时；`127` → `UNSUPPORTED`；`sudo -n` 返回 1 且 stderr 含 `a password is required` 或 `not allowed` → 权限被拒。stderr 只用于判定，不返回给模型，不入审计。
@@ -31,6 +31,8 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
     -p <port> <user>@<address> <命令行>
 ```
 `<state_dir>/cm` 权限 0700。地址经 `ipaddress` 校验，用户名、端口、路径来自配置文件，模型无法影响。
+
+连接复用的副作用：到某台主机的连接建立并通过指纹校验后，会保持 60 秒供后续命令复用。因此修改 `known_hosts` 或撤换密钥后，最多 60 秒才对已建立的连接生效；`<state_dir>/cm` 下的套接字可随时删除以立即断开。
 
 ## M1 命令表
 | 条目 | 命令 | 权限 | 用于工具 | 说明 |
@@ -59,6 +61,45 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | `net.listen` | `ss -H -lntup` | 普通 | `list_listeners` | sudo 被拒或主机配置 `sudo = false` 时使用；只能归属本账户的进程 |
 | `net.pids` | `ps -o pid=,user:32=,unit:64=,comm= -p {pids}` | 普通 | `list_listeners` | 补全用户与 systemd 单元 |
 
+## M2 命令表
+文件类命令中的 `{path}` 一律是 **`file.realpath` 解析并经路径策略复核之后**的路径，见"路径策略"。
+
+| 条目 | 命令 | 权限 | 用于工具 | 说明 |
+|---|---|---|---|---|
+| `file.realpath` | `realpath -e -- {path}` | 普通 | `read_config`、`read_log`、`list_directory` | 解析符号链接；这里的 `{path}` 是模型给出、已过词法策略检查的路径 |
+| `file.stat` | `stat -c %F:%s:%a:%U:%G:%Y -- {path}` | 普通 | 同上 | 类型、大小、权限、属主、修改时间 |
+| `file.head` | `head -c 262144 -- {path}` | 普通 | `read_config` | 最多 256 KiB |
+| `file.tail` | `tail -c 1048576 -- {path}` | 普通 | `read_log` | 最后 1 MiB；丢弃首个不完整的行 |
+| `dir.list` | `find {path} -mindepth 1 -maxdepth 1 -printf %y\t%s\t%m\t%u\t%g\t%T@\t%f\t%l\n` | 普通 | `list_directory` | 制表符分隔；文件名含制表符或换行的条目跳过并记缺口 |
+| `kern.sysctl` | `sysctl vm.swappiness vm.max_map_count vm.overcommit_memory vm.dirty_ratio vm.dirty_background_ratio vm.nr_hugepages fs.file-max fs.nr_open fs.aio-max-nr fs.inotify.max_user_watches fs.inotify.max_user_instances kernel.pid_max kernel.threads-max kernel.shmmax kernel.shmall kernel.sem kernel.core_pattern kernel.randomize_va_space net.core.somaxconn net.core.netdev_max_backlog net.core.rmem_max net.core.wmem_max net.ipv4.tcp_max_syn_backlog net.ipv4.ip_local_port_range net.ipv4.tcp_tw_reuse net.ipv4.tcp_fin_timeout net.ipv4.tcp_keepalive_time net.ipv4.tcp_syncookies net.ipv4.tcp_max_tw_buckets net.ipv4.ip_forward net.netfilter.nf_conntrack_max` | 普通 | `get_kernel_params` | 个别键不存在时退出码非零但其余照常输出；不存在的键为 `null`，不记缺口 |
+| `kern.thp` | `cat /sys/kernel/mm/transparent_hugepage/enabled` | 普通 | `get_kernel_params` | 取方括号内的当前值 |
+| `kern.file_nr` | `cat /proc/sys/fs/file-nr` | 普通 | `get_kernel_params` | 第 1、3 列 |
+| `cron.system` | `head -c 65536 -- /etc/crontab` | 普通 | `get_scheduled_tasks` | 不存在时 `crontab` 为 `null` |
+| `cron.files` | `find /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly -mindepth 1 -maxdepth 1 -type f` | 普通 | `get_scheduled_tasks` | 目录不存在时退出码非零但其余照常输出 |
+| `cron.read` | `head -c 65536 -- {cron_file}` | 普通 | `get_scheduled_tasks` | 只读 `/etc/cron.d` 下的文件，最多 50 个 |
+| `cron.users_sudo` | `find /var/spool/cron -type f` | **sudo** | `get_scheduled_tasks` | 取文件名作为用户名；被拒或 `sudo=false` 时 `user_crontabs` 为 `null` 并记 `PERMISSION_DENIED` |
+| `timer.units` | `systemctl list-units --type=timer --all --no-legend --no-pager --plain` | 普通 | `get_scheduled_tasks` | |
+| `timer.list` | `systemctl list-timers --all --no-legend --no-pager` | 普通 | `get_scheduled_tasks` | 只取每行最后两个词（定时器、被激活的单元）；时间列不解析 |
+| `log.journal_unit` | `journalctl --no-pager -q -o short-iso -n 5000 -p {priority} --since=-{minutes}min -u {unit}` | 普通 | `read_journal` | 需要 `systemd-journal` 组；stderr 含 `insufficient permissions` 或 `not seeing messages from other users` 时判为权限被拒 |
+| `log.journal_kernel` | `journalctl --no-pager -q -o short-iso -n 5000 -p {priority} --since=-{minutes}min -k` | 普通 | `read_journal` | 同上 |
+| `proc.detail` | `ps -o pid=,ppid=,user:32=,pcpu=,pmem=,rss=,vsz=,etimes=,nlwp=,unit:64=,args= -p {pid}` | 普通 | `get_process_detail` | 无输出且退出码 1 表示进程不存在 |
+| `proc.detail_comm` | `ps -o pid=,comm= -p {pid}` | 普通 | `get_process_detail` | |
+| `proc.status` | `cat /proc/{pid}/status` | 普通 | `get_process_detail` | 取 `State`、`VmSwap`、`Threads` |
+| `proc.limits` | `cat /proc/{pid}/limits` | 普通 | `get_process_detail` | 取 Max open files、Max processes、Max core file size、Max stack size、Max locked memory、Max address space |
+| `proc.fds` | `ls /proc/{pid}/fd` | 普通 | `get_process_detail` | 计数；他人进程会被拒，`open_fds` 为 `null` 并记 `PERMISSION_DENIED` |
+| `net.conn_sudo` | `ss -H -tnp state established` | **sudo** | `list_connections` | 首选 |
+| `net.conn` | `ss -H -tnp state established` | 普通 | `list_connections` | sudo 被拒或 `sudo=false` 时使用 |
+| `net.links` | `ip -o link show` | 普通 | `get_network_config` | |
+| `net.routes4` | `ip route show` | 普通 | `get_network_config` | |
+| `net.routes6` | `ip -6 route show` | 普通 | `get_network_config` | |
+| `net.resolv` | `cat /etc/resolv.conf` | 普通 | `get_network_config` | 读不到时 `dns` 为 `null` |
+| `net.hosts` | `cat /etc/hosts` | 普通 | `get_network_config` | 读不到时 `hosts` 为 `null` |
+| `io.diskstats` | `cat /proc/diskstats` | 普通 | `get_io_stats` | 执行两次，间隔约 1 秒 |
+| `ctr.docker_sudo` | `docker ps -a --no-trunc --format json` | **sudo** | `list_containers` | 首选 |
+| `ctr.docker` | `docker ps -a --no-trunc --format json` | 普通 | `list_containers` | sudo 被拒或 `sudo=false` 时使用。输出不是逐行 JSON（旧版 Docker 不支持 `--format json`）时返回 `UNSUPPORTED` |
+
+`list_connections` 另外执行 M1 的 `net.listen`（不用 sudo）取得本机监听端口，用于判断连接方向；`get_network_config` 复用 M1 的 `host.addresses`。
+
 ## 接入检查命令（仅 `opslens check-host` 使用，不对模型开放）
 | 条目 | 命令 | 权限 | 说明 |
 |---|---|---|---|
@@ -77,11 +118,65 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 |---|---|---|
 | `{unit}` | 模型参数 `unit` | `^[A-Za-z0-9][A-Za-z0-9_@.:-]{0,119}\.service$`；命令中位于 `--` 之后 |
 | `{pids}` | OpsLens 从 `ss` 输出解析 | 1 到 500 个十进制正整数，以逗号连接；不来自模型 |
+| `{path}` | 模型参数 `path`，或 `file.realpath` 的输出 | 与 `tools.json` 中 `read_config` 的 `path` 参数模式相同（绝对路径，字符限于字母、数字和 `_.@+,:=/-`，不含 `.` 或 `..` 路径段，最长 256）；必须先通过路径策略。`realpath` 的输出不匹配该模式时返回 `DENIED` |
+| `{cron_file}` | OpsLens 从 `cron.files` 输出解析 | `^/etc/cron\.d/[A-Za-z0-9_.-]{1,100}$`；不来自模型 |
+| `{priority}` | 模型参数 `priority` | `err`、`warning`、`info`、`debug` 之一 |
+| `{minutes}` | 模型参数 `since_minutes` | 1 到 10080 的整数 |
+| `{pid}` | 模型参数 `pid` | 1 到 4194304 的整数 |
 
-## sudoers 模板内容（M1）
+## 路径策略
+适用于 `read_config`、`read_log`、`list_directory`。目的：模型只能读配置中明确放行的目录，且读不到专门存放密钥的文件。
+
+**允许范围**（来自主机配置；路径等于某个前缀，或以"前缀 + `/`"开头）：
+
+| 工具 | 允许的前缀 |
+|---|---|
+| `read_config` | `read_paths` |
+| `read_log` | `log_paths` |
+| `list_directory` | `read_paths` 与 `log_paths` |
+
+比较前先做词法规范化：合并连续的 `/`，去掉结尾的 `/`。主机没有配置对应前缀时，该工具对这台主机一律 `DENIED`。
+
+**拒绝清单**（优先于允许范围；对文件名不区分大小写）：
+
+| 类别 | 规则 |
+|---|---|
+| 路径前缀 | `/proc`、`/sys`、`/dev`、`/run/secrets` |
+| 任一路径段等于 | `.ssh`、`.gnupg`、`.aws`、`.kube`、`.docker`、`secrets` |
+| 文件名等于 | `shadow`、`shadow-`、`gshadow`、`gshadow-`、`master.passwd`、`.pgpass`、`.netrc`、`.my.cnf`、`.htpasswd`、`htpasswd`、`.git-credentials`、`.dockercfg`、`credentials`、`credentials.json`、`kubeconfig`、`admin.conf`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519` |
+| 文件名匹配 | `*.pem`、`*.key`、`*.p12`、`*.pfx`、`*.jks`、`*.keystore`、`*.kdbx`、`*.ppk`、`*.keytab`、`*.gpg`、`*_rsa`、`*_ed25519`、`*secret*` |
+
+拒绝清单只限制读取内容：`list_directory` 仍会列出这些文件的名称和元数据，但目录本身命中"路径前缀"或"路径段"规则时不可列出。
+
+**检查顺序**（任何一步失败即停止）：
+
+1. 参数模式不符 → `INVALID_ARGUMENT`。
+2. 对模型给出的路径做允许范围与拒绝清单检查 → 不通过为 `DENIED`。**到这一步为止不执行任何远程命令**，因此不泄露路径是否存在。
+3. `file.realpath`：不存在 → `UNSUPPORTED`（`not_found`）；无权限 → `PERMISSION_DENIED`。
+4. 对解析后的路径重复第 2 步（并检查其字符集）→ 不通过为 `DENIED`。符号链接指向允许范围之外即在此被拒。
+5. `file.stat` 作用于解析后的路径：`read_config`、`read_log` 要求普通文件，否则 `UNSUPPORTED`（`not_regular_file`）；`list_directory` 要求目录，否则 `UNSUPPORTED`（`not_directory`）。
+6. 主机为 `restricted` 时到此为止：返回元数据，内容为 `null` 并记 `WITHHELD_BY_POLICY`（`read_log` 没有可返回的元数据之外的内容，直接 `DENIED`）。
+7. 用 `file.head`、`file.tail` 或 `dir.list` 读取**解析后的路径**。
+8. 数据含 NUL 字节，或按 UTF-8、GB18030 都无法解码 → `UNSUPPORTED`（`binary_file`）。
+9. 文本经 `redact_text` 脱敏后返回；脱敏异常 → `REDACTION_FAILED`。
+
+已知残余风险：第 4 步与第 7 步之间存在时间差，能在目标机上替换该路径的人可以利用；但此人本就能读取该文件。路径策略在工作站侧执行，目标机上的权限边界仍然只是只读账户本身。
+
+## sudoers 模板内容
 ```
 # /etc/sudoers.d/opslens-ro  —— 用 visudo -cf 校验后放置，权限 0440
 Defaults:opslens-ro !requiretty, !lecture
-opslens-ro ALL=(root) NOPASSWD: /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup, /sbin/ss -H -lntup, /bin/ss -H -lntup
+# M1：监听套接字及其进程
+opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup
+# M2：已建立的 TCP 连接及其进程
+opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -tnp state established, /bin/ss -H -tnp state established, /usr/sbin/ss -H -tnp state established, /usr/bin/ss -H -tnp state established
+# M2：哪些用户有个人 crontab（只列文件名，不读内容）
+opslens-ro ALL=(root) NOPASSWD: /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool/cron -type f
+# M2：容器清单
+opslens-ro ALL=(root) NOPASSWD: /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
 ```
-规则：命令部分只列绝对路径加写死的完整参数；不使用通配符，不授权 `ALL` 命令；每个里程碑新增的 sudo 命令在此追加并经用户审批。
+规则：
+- 命令部分只列绝对路径加写死的完整参数；不使用通配符，不授权 `ALL` 命令。sudo 要求参数逐字相同，因此无法在这些命令后追加 `-exec`、`-o` 等任何参数。
+- 每条规则可独立删除：对应工具会降级并在结果中说明缺口，不影响其他工具。
+- 各命令的路径集合：`ss` 为 `/sbin`、`/bin`、`/usr/sbin`、`/usr/bin`；`find` 为 `/bin`、`/usr/bin`；`docker` 为 `/bin`、`/usr/bin`、`/usr/local/bin`。
+- 新增 sudo 命令须经用户审批。审批记录：M1 的 `ss -H -lntup`（2026-12-29）；M2 的三条（2026-12-29）。

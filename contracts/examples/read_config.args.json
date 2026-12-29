@@ -1,0 +1,59 @@
+{
+  "tool": "read_config",
+  "valid": [
+    {
+      "host_id": "app-01",
+      "path": "/etc/nginx/nginx.conf"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/opt/orders/conf/app-prod.yml"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01",
+      "path": "etc/passwd"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/../etc/shadow"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/nginx/.."
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/a b"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/x;id"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/$(id)"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/nginx.conf\n"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/etc/nginx/nginx.conf",
+      "command": "cat"
+    },
+    {
+      "host_id": "app-01\n",
+      "path": "/etc/nginx/nginx.conf"
+    }
+  ]
+}

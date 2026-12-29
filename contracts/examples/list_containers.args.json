@@ -1,0 +1,18 @@
+{
+  "tool": "list_containers",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "all": true
+    },
+    {},
+    {
+      "host_id": "app-01\n"
+    }
+  ]
+}

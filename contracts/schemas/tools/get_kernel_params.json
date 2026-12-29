@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "params",
+    "transparent_hugepage",
+    "open_files"
+  ],
+  "properties": {
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 300
+      }
+    },
+    "transparent_hugepage": {
+      "enum": [
+        "always",
+        "madvise",
+        "never",
+        null
+      ]
+    },
+    "open_files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allocated",
+        "max"
+      ],
+      "properties": {
+        "allocated": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

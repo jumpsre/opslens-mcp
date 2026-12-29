@@ -38,7 +38,7 @@ class AccountTests(SecurityToolCase):
     async def test_unavailable_status(self):
         example = json.loads((EXAMPLES / "get_accounts.nosudo.valid.json").read_text())
         for host, code in (("plain", 0), ("app-01", 1), ("app-01", 127)):
-            self.calls.clear()
+            self.restart_gateway()
             self.respond("acct.lslogins_sudo", code=code, stderr=b"not allowed")
             result = await self.success("get_accounts", host_id=host)
             expected = [(("cat", "/etc/passwd"), False), (("cat", "/etc/group"), False)]

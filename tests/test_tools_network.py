@@ -32,6 +32,18 @@ class NetworkTests(ToolCase):
             owned, = [row for row in rows if row["pid"]]
             self.assertEqual((owned["user"], owned["unit"]), ("example", "example.service"))
 
+    async def test_sudo_success_with_kernel_socket(self):
+        self.respond("net.listen_sudo", fixture("network", "ss", "centos7"))
+        self.respond("net.pids", fixture("processes", "pids", "centos7"), pids=[2314])
+        result = await self.success("list_listeners")
+        self.assertEqual(result["data"]["attribution"], "full")
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["gaps"], [])
+        unowned, owned = result["data"]["listeners"]
+        for field in ("pid", "process", "user", "unit"):
+            self.assertIsNone(unowned[field])
+        self.assertEqual((owned["pid"], owned["user"]), (2314, "example"))
+
     async def test_no_sudo_and_protocol(self):
         self.respond("net.listen", fixture("network", "ss", "ubuntu2204"))
         result = await self.success("list_listeners", host_id="plain", protocol="tcp")

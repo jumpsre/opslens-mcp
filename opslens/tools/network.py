@@ -33,7 +33,8 @@ async def list_listeners(ctx: ToolContext) -> dict:
         row["unit"] = owner.get("unit")
 
     attribution = "full"
-    if any(row["pid"] is None for row in rows):
+    # Kernel sockets can lack a users field even when privileged ss succeeds.
+    if entry == "net.listen" and any(row["pid"] is None for row in rows):
         attribution = "partial" if pids else "none"
         ctx.gap("PERMISSION_DENIED",
                 "sudo rule for 'ss -H -lntup' is not available; "

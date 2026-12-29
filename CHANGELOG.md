@@ -23,6 +23,14 @@
 - Skills：新增 `handover-review`、`troubleshooting`；`deployment-verification` 增加依赖关系核对。
 - 契约 v0.3.2。
 
+### M3
+- 新增 8 个只读工具：`get_accounts`、`get_sudo_rules`、`get_sshd_config`、`get_firewall_status`、`list_privileged_files`、`get_pending_updates`、`get_cluster_evidence`、`summarize_access_log`。
+- sudoers 模板改为 `Cmnd_Alias` 形式，共七条写死的只读命令（新增 `lslogins -p -a --export`、`cvtsudoers -f json /etc/sudoers`、`sshd -T`）。
+- `opslens evidence show` / `export`：脱离对话核对报告引用的证据，并校验摘要。
+- Skills：新增 `security-baseline`；重写 `architecture-review`；`routine-inspection` 增加访问情况与集群取证。
+- 未纳入：防火墙规则与 RHEL 系补丁检查（所需 sudo 命令未获批准）。
+- 契约 v0.4.1。
+
 ### 移除
 - v0.1 的采集器、HTTPS 网关、双中心报告及其测试和示例（保留在 git 历史，提交 `ff29578`）。
 

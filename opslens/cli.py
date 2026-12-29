@@ -102,8 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "audit":
             return _audit(config, args)
         checks = asyncio.run(check_host(config, args.host_id))
-    except ConfigError:
-        print("Invalid configuration or unknown host.", file=sys.stderr)
+    except ConfigError as exc:
+        message = " ".join(str(exc).splitlines())
+        print(f"opslens: {message}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps([asdict(check) for check in checks]))

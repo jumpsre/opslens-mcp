@@ -109,7 +109,7 @@ def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
 async def check_host(config: Config, host_id: str, transport: Transport = ssh_transport) -> list[Check]:
     host = config.hosts.get(host_id)
     if host is None:
-        raise ConfigError("Unknown host")
+        raise ConfigError("Unknown host_id")
 
     async def run(key: str, **params: str) -> ExecResult:
         entry = catalog.ENTRIES[key]

@@ -66,8 +66,25 @@ class CliTests(unittest.TestCase):
         for args in (("serve",), ("check-host", "node"), ("audit",)):
             code, out, err = self.invoke(*args, "--config", "/missing")
             self.assertEqual((code, out, len(err.splitlines())), (2, "", 1))
-        for args in (("report",), ("audit", "--since", "invalid"), ("check-host", "unknown")):
+        for args in (("report",), ("audit", "--since", "invalid")):
             self.assertEqual(self.invoke(*args)[0], 2)
+        self.assertEqual(self.invoke("check-host", "unknown"), (2, "", "opslens: Unknown host_id\n"))
+
+    def test_config_error_identifies_field(self):
+        self.path.write_text('[hosts.app-01]\nadress="127.0.0.1"\n')
+        for args in (("serve",), ("check-host", "app-01"), ("audit", "--json")):
+            with self.subTest(command=args[0]):
+                self.assertEqual(self.invoke(*args), (2, "", "opslens: Unknown key hosts.app-01.adress\n"))
+
+    def test_config_error_stays_on_one_line(self):
+        self.path.write_text('[hosts.node]\n"bad\\nkey"=1\n')
+        self.assertEqual(self.invoke("audit"), (2, "", "opslens: Unknown key hosts.node.bad key\n"))
+
+    def test_config_permissions_error(self):
+        self.path.chmod(0o620)
+        code, out, err = self.invoke("serve")
+        self.assertEqual((code, out, len(err.splitlines())), (2, "", 1))
+        self.assertIn("opslens: Unsafe config file permissions", err)
 
     def test_read_only_audit_export_includes_older_events(self):
         db = self.root / "audit.sqlite"

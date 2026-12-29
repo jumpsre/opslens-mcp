@@ -65,6 +65,18 @@ class ServiceTests(unittest.TestCase):
         text = fixture("centos7").replace("09:00:00 UTC", "01:00:00 +0900")
         self.assertEqual(parse_show(text)["active_since"], "2026-12-18T16:00:00Z")
 
+    def test_local_time_for_zone_abbreviations(self):
+        for zone in ("CST", "JST", "EDT"):
+            with self.subTest(zone=zone):
+                text = fixture("rocky8").replace("09:00:00 UTC", f"15:32:19 {zone}")
+                self.assertEqual(parse_show(text)["active_since"], "2026-12-19T15:32:19")
+
+    def test_unusable_timestamp_preserves_detail(self):
+        for timestamp in ("bad", "25:00:00 JST", "00:00:00 +2500"):
+            detail = parse_show(fixture("centos7").replace("09:00:00 UTC", timestamp))
+            self.assertIsNone(detail["active_since"])
+            self.assertEqual(detail["main_pid"], 2314)
+
     def test_missing_service(self):
         with self.assertRaises(UnitNotFound):
             parse_show("LoadState=not-found")
@@ -76,7 +88,7 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(ParseError):
                 parser(text)
         for replacement in ("MainPID=-1", "Environment='unterminated", "Environment=not_an_assignment",
-                            "ExecStart={ path=/bin/example ; argv[]=example", "ActiveEnterTimestamp=bad",
+                            "ExecStart={ path=/bin/example ; argv[]=example",
                             "TasksCurrent=" + "9" * 5000):
             key = replacement.partition("=")[0]
             lines = fixture("ubuntu2204").splitlines()

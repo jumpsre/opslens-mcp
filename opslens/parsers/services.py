@@ -58,15 +58,17 @@ def _timestamp(value: str) -> str | None:
         return None
     match = re.fullmatch(
         r"(?:[A-Za-z]{3} )?([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) "
-        r"(UTC|GMT|[+-][0-9]{2}:?[0-5][0-9])", value,
+        r"([A-Z]{2,6}|[+-][0-9]{2}:?[0-5][0-9])", value,
     )
     if not match:
-        raise ParseError("Unknown service timestamp format")
+        return None
     offset = "Z" if match[2] in ("UTC", "GMT") else match[2]
     try:
+        if offset.isalpha() and offset != "Z":
+            return datetime.fromisoformat(match[1]).isoformat()
         instant = datetime.fromisoformat(match[1] + offset).astimezone(timezone.utc)
     except (ValueError, OverflowError):
-        raise ParseError("Invalid service timestamp") from None
+        return None
     return instant.isoformat().replace("+00:00", "Z")
 
 

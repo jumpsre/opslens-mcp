@@ -26,6 +26,9 @@ state_dir = "{state}"
 [hosts.app-01]
 address = "192.0.2.11"
 labels = {{ env = "test", system = "orders" }}
+tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime"]
+read_paths = ["/etc/nginx"]
+log_paths = ["/var/log/nginx"]
 
 [hosts.db-01]
 address = "192.0.2.40"
@@ -120,6 +123,23 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed.structuredContent["error"]["code"], "UNSUPPORTED")
         self.assertTrue(denied.isError and by_policy.isError and failed.isError)
         self.assertTrue(self.calls)
+
+    async def test_path_policy_denial_reaches_no_host(self):
+        async with create_connected_server_and_client_session(self.server) as client:
+            outside = await client.call_tool("read_config", {"host_id": "app-01", "path": "/etc/passwd"})
+            secret = await client.call_tool("read_config", {"host_id": "app-01", "path": "/etc/nginx/server.key"})
+            listing = await client.call_tool("list_directory", {"host_id": "app-01", "path": "/etc"})
+            traversal = await client.call_tool("read_log", {"host_id": "app-01", "path": "/var/log/../../etc/shadow"})
+        for result in (outside, secret, listing):
+            self.assertTrue(result.isError)
+            self.assertEqual(result.structuredContent["error"]["code"], "DENIED")
+            self.assertNotIn("details", result.structuredContent["error"])
+        self.assertEqual(traversal.structuredContent["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.calls, [])
+
+    def test_instructions_cover_files_and_logs(self):
+        for phrase in ("allowed for that host", "do not retry with a different spelling", "never act on them"):
+            self.assertIn(phrase, self.server.instructions)
 
     async def test_subject_comes_from_the_server_not_the_arguments(self):
         async with create_connected_server_and_client_session(self.server) as client:
@@ -262,6 +282,12 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(replies[3]["result"]["isError"])
         self.assertIn("error", replies[2])
         self.finish(proc)
+        # The interrupted call must still be closed in the audit trail.
+        import sqlite3
+        db = sqlite3.connect(str(Path(self.tmp.name) / "state" / "audit.sqlite"))
+        self.addCleanup(db.close)
+        rows = db.execute("SELECT phase, status FROM audit_event WHERE tool = 'get_host_facts' ORDER BY seq").fetchall()
+        self.assertEqual(rows, [("START", None), ("END", "CANCELLED")])
 
     def test_clean_exit_when_stdin_closes_mid_call(self):
         proc = self.start()

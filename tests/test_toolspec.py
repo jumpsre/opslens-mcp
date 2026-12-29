@@ -19,7 +19,7 @@ class ToolSpecTests(unittest.TestCase):
             tool["name"]: {key: tool[key] for key in fields}
             for tool in manifest["tools"] if tool["status"] == "frozen"
         }
-        self.assertEqual(len(expected), 8)
+        self.assertEqual(len(expected), 19)
         self.assertEqual({key: asdict(spec) for key, spec in TOOL_SPECS.items()}, expected)
 
     def test_argument_examples(self) -> None:
@@ -38,13 +38,29 @@ class ToolSpecTests(unittest.TestCase):
 
     def test_pattern_fields_reject_trailing_newline(self) -> None:
         samples = {"host_id": "app-01", "label": "a=b", "unit": "nginx.service", "name": "java"}
+        samples.update(path="/etc/app.conf", contains="error")
         for tool, spec in TOOL_SPECS.items():
             properties = spec.input_schema["properties"]
-            args = {key: samples[key] for key, rule in properties.items() if "pattern" in rule}
+            patterns = {key: samples[key] for key, rule in properties.items() if "pattern" in rule}
+            args = {**patterns, "pid": 1} if tool == "get_process_detail" else patterns
             self.assertEqual(validate_arguments(tool, args), [], tool)
-            for key, value in args.items():
+            for key, value in patterns.items():
                 with self.subTest(tool=tool, field=key):
                     self.assertTrue(validate_arguments(tool, {**args, key: value + "\n"}))
+
+    def test_m2_arguments(self) -> None:
+        self.assertEqual(validate_arguments("read_journal", {"host_id": "a"}), [])
+        for tool, key, maximum in (
+            ("get_process_detail", "pid", 4194304), ("read_journal", "since_minutes", 10080),
+            ("read_journal", "max_lines", 500), ("list_connections", "limit", 500),
+        ):
+            for value in (1, maximum, 0, maximum + 1, True, "1", 1.0):
+                with self.subTest(tool=tool, field=key, value=value):
+                    errors = validate_arguments(tool, {"host_id": "a", key: value})
+                    self.assertEqual(bool(errors), type(value) is not int or value not in (1, maximum))
+        for path in ("/etc/./app", "/etc/../etc/shadow", "/etc/..", "/" + "x" * 256):
+            with self.subTest(path=path):
+                self.assertTrue(validate_arguments("read_config", {"host_id": "a", "path": path}))
 
     def test_limit_type_and_bounds(self) -> None:
         for limit in (1, 200):
@@ -54,7 +70,7 @@ class ToolSpecTests(unittest.TestCase):
                 self.assertTrue(validate_arguments("list_processes", {"host_id": "a", "limit": limit}))
 
     def test_unknown_tools_and_invalid_types(self) -> None:
-        for tool in ("unknown", "read_config"):
+        for tool in ("unknown", "get_accounts"):
             self.assertTrue(validate_arguments(tool, {}))
         for args in (None, [], "a", 0, False, {"label": 1}):
             with self.subTest(args=args):

@@ -1,0 +1,29 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-003
+title: 契约 0.3.1：按字节截取的文本处理顺序与密钥备份文件
+owner: claude
+type: docs
+risk: low
+depends_on: []
+contracts: [contracts/catalog.md, contracts/python-api.md]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  BE-021 审核中发现的契约修订（兼容，收紧拒绝清单）：
+  - 路径策略第 7、8 步之间：head/tail 按字节截取，解码前先在字节层面去掉不完整的首行/末行。
+  - textio 新增 strip_partial_lines；decode 去掉 UTF-8 BOM。
+  - 拒绝清单的扩展名规则覆盖备份副本（server.key.bak）。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.3.1 变更记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

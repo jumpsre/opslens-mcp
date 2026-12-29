@@ -14,6 +14,7 @@ depends_on:
 - BE-022
 - BE-023
 - BE-024
+- CT-003
 contracts:
 - contracts/catalog.md
 - contracts/errors.md
@@ -48,9 +49,10 @@ description: |
   5. 之后的 file.head / file.tail / dir.list 一律使用解析后的路径。
 
   read_config：restricted 主机在第 4 步后返回元数据，content、line_count、encoding 为 None 并记 WITHHELD_BY_POLICY，不执行 file.head。
-    否则 file.head → textio.decode（BinaryData → UNSUPPORTED/binary_file）→ ctx.redact_text → content。truncated 为 size_bytes > 262144。
+    否则 file.head →（size_bytes > 262144 时 textio.strip_partial_lines(last=True)）→ textio.decode（BinaryData → UNSUPPORTED/binary_file）→ ctx.redact_text → content。
+  truncated 为 size_bytes > 262144。必须先在字节层面去掉不完整的行再解码（契约 0.3.1）：按字节截取会切在多字节字符中间，直接解码会把中文文本误判为二进制。
     line_count 为返回内容的行数。
-  read_log：file.tail → decode → textio.tail_lines（文件大于 1 MiB 时丢弃首个不完整行）→ 逐行 redact_text → select_lines(contains, max_lines 默认 200)。
+  read_log：file.tail →（size_bytes > 1048576 时 textio.strip_partial_lines(first=True)）→ decode → 按行拆分 → 逐行 redact_text → select_lines(contains, max_lines 默认 200)。
     scanned_lines、matched_lines 按契约；truncated 为"文件大于 1 MiB"或"匹配行多于返回行"。对 .gz 等压缩文件靠 binary 检测拒绝。
   list_directory：dir.list → parsers.files.parse_dir_list；条目按 name 排序，最多 1000 条（超出记 TRUNCATED），total_count 为真实数量；
     跳过的畸形行记 PARSE_FAILED 缺口。名称经 ctx.redact_text。目录中即使有命中拒绝清单的文件也照常列出其元数据。
@@ -64,6 +66,7 @@ description: |
   - 含 NUL 的数据 → UNSUPPORTED/binary_file；GB18030 日志能读且 encoding 正确。
   - 含合成密钥的配置与日志：返回值、证据、审计中都没有原值，redactions 大于 0。
   - contains 过滤、max_lines 截断、大文件首行丢弃。
+  - 大于 1 MiB 的中文 UTF-8 日志（假 Transport 返回的数据从一个多字节字符中间开始）能读出且 encoding 为 utf-8；大于 256 KiB 的中文配置同理（数据在多字节字符中间结束）。
 acceptance:
 - 路径策略 9 步的每个失败分支都有测试，且断言在该步之前没有多余的远程命令
 - 符号链接逃逸与读取路径替换两个用例通过

@@ -301,6 +301,102 @@ _SPECS = (
         "error means Docker is not installed, not that the host runs no containers.",
         _host_schema(),
     ),
+    ToolSpec(
+        "get_accounts",
+        "security",
+        "Local accounts on a host: UID, primary group, home, login shell, whether the account can log in, "
+        "members of privileged groups, and (when the sudo rule is installed) password status: empty, "
+        "locked, last change and expiry policy. Password hashes are never read or returned. "
+        "password_status_available=false means the status fields are null and you cannot tell whether any "
+        "account has an empty password. Accounts from LDAP or other directories are not included.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "get_sudo_rules",
+        "security",
+        "Every sudo rule on a host, parsed from /etc/sudoers and its included files: who (user or "
+        "%group), run as whom, which commands, and whether a password is required. unrestricted lists "
+        "principals allowed to run any command; nopasswd_unrestricted lists those who can do so without a "
+        "password. Requires the sudo rule for cvtsudoers; without it the call fails with "
+        "PERMISSION_DENIED. Aliases are expanded where possible.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "get_sshd_config",
+        "security",
+        "Security-relevant sshd settings of a host. source=effective means the values come from sshd's "
+        "own test mode (defaults and Include files resolved; needs the sudo rule). source=file means only "
+        "/etc/ssh/sshd_config could be read: defaults and included files are NOT reflected, so an absent "
+        "setting means 'not set in that file', not 'disabled'. Keys are lower-case; settings that can "
+        "repeat are lists.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "get_firewall_status",
+        "security",
+        "Whether a host firewall service is running and enabled at boot: firewalld, ufw, nftables, "
+        "iptables, ip6tables. This version reports service state only; the rules themselves need root and "
+        "are NOT collected, so an active firewall says nothing about which ports it allows. "
+        "any_active=false means no known firewall service is running on the host (network-level firewalls "
+        "outside the host are not visible).",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "list_privileged_files",
+        "security",
+        "Files with elevated privilege on a host: set-uid and set-gid executables under the standard "
+        "binary directories and /opt, and world-writable files or directories (without the sticky bit) "
+        "under /etc, /usr/local and /opt. common=true marks set-uid programs that ship with most "
+        "distributions (passwd, sudo, su, mount and similar); review the ones with common=false first. "
+        "The search is bounded to those directories and does not cross filesystems; a TRUNCATED or "
+        "TIMEOUT gap means the list is incomplete.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "get_pending_updates",
+        "security",
+        "Pending package updates according to the host's existing package cache, and whether a reboot is "
+        "pending. The cache is never refreshed: cache_age_hours tells how stale it is, and an empty list "
+        "with an old cache does not mean the host is up to date. Only apt-based systems (Debian, Ubuntu) "
+        "are supported in this version; on other systems the call fails with UNSUPPORTED.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "get_cluster_evidence",
+        "cluster",
+        "Evidence of clustering on one host, derived from what is running: known cluster-capable software "
+        "(keepalived, haproxy, pacemaker, redis, mysql, postgres, etcd, zookeeper, kafka, kubernetes and "
+        "similar) with its processes, units, listening ports, connected peers and command-line hints, "
+        "plus secondary IP addresses that may be virtual IPs. same_service=true on a peer means its port "
+        "equals one of the component's own listening ports, suggesting another cluster member. This is "
+        "evidence, not proof of replication health or failover. Run it on every node and compare.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "summarize_access_log",
+        "logs",
+        "Traffic statistics from the tail (last 1 MiB) of one web access log inside the host's configured "
+        "log_paths, in common or combined format (nginx, Apache): time span covered, request rate, status "
+        "code distribution, busiest paths with query strings removed, busiest client addresses, methods, "
+        "and request-time percentiles when the log records them. It never returns raw log lines. "
+        "first_timestamp and last_timestamp show which period the numbers describe; that is the end of "
+        "the file, not a period you choose. Fails with UNSUPPORTED when most lines do not match a known "
+        "format.",
+        _host_schema(
+            required=("path",),
+            path={
+                "type": "string",
+                "pattern": _PATH_PATTERN,
+                "description": "Absolute path, for example /var/log/nginx/access.log.",
+            },
+            top={
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "description": "How many paths and clients to list. Default 10.",
+            },
+        ),
+    ),
 )
 
 TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType({spec.name: spec for spec in _SPECS})

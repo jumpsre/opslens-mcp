@@ -5,7 +5,8 @@ from test_tools_processes import DISTROS, EXAMPLES, ToolCase, fixture
 
 class NetconfigTests(ToolCase):
     def configure(self, distro="rocky8"):
-        self.respond("host.addresses", fixture("host", "addresses", distro))
+        addresses = fixture("host", "addresses", distro).rstrip() + b"\n1: lo inet6 ::1/128 scope host\n"
+        self.respond("host.addresses", addresses)
         for name in ("links", "routes4", "routes6", "resolv", "hosts"):
             self.respond("net." + name, fixture("netconfig", name, distro))
 
@@ -21,7 +22,13 @@ class NetconfigTests(ToolCase):
             result = await self.success("get_network_config", host_id="meta")
             self.assertFalse(result["partial"])
             data = result["data"]
-            interface = next(row for row in data["interfaces"] if row["addresses"])
+            loopback = next(row for row in data["interfaces"] if row["name"] == "lo")
+            self.assertEqual(loopback["addresses"], [
+                {"family": "ipv4", "address": "127.0.0.1", "prefix_len": 8},
+                {"family": "ipv6", "address": "::1", "prefix_len": 128},
+            ])
+            interface = next(row for row in data["interfaces"] if row["name"] != "lo")
+            self.assertTrue(interface["addresses"])
             self.assertEqual((interface["state"], interface["mtu"]), ("UP", 1500))
             self.assertEqual({row["family"] for row in data["routes"]}, {"ipv4", "ipv6"})
             self.assertTrue(data["dns"]["nameservers"])

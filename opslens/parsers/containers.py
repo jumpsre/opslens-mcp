@@ -40,9 +40,7 @@ def parse_docker_ps(text: str) -> tuple[list[dict], int]:
         row = {field: obj[key] for key, field in _FIELDS.items()}
         command = row["command"]
         if len(command) >= 2 and command[0] == command[-1] == '"':
-            command = command[1:-1]
-        row["command"] = command[:2048]
-        row["ports"] = row["ports"][:2048]
+            row["command"] = command[1:-1]
         rows.append(row)
     if skipped and not rows:
         raise ParseError("No valid Docker rows")

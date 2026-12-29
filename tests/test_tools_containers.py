@@ -38,13 +38,17 @@ class ContainerTests(ToolCase):
         row = json.loads(fixture("containers", "docker"))
         placeholder = "S3cr3t-EXAMPLE"
         url = urlunsplit(("https", f"user:{placeholder}@host.example", "", "", ""))
-        # Put the delimiter just outside the parser's 2048-character window.
+        # Put the delimiter just outside the response's 2048-character window.
         padding = 2048 - len("run  ") - url.index("@")
         row["Command"] = "run " + "x" * padding + " " + url
+        row["Ports"] = "x" * 2049
         self.assertTrue(row["Command"][:2048].endswith(placeholder))
         self.respond("ctr.docker", json.dumps(row).encode())
         result = await self.success("list_containers", host_id="plain")
-        self.assertIn("[REDACTED]", result["data"]["containers"][0]["command"])
+        container, = result["data"]["containers"]
+        self.assertIn("[REDACTED]", container["command"])
+        self.assertEqual(len(container["command"]), 2048)
+        self.assertEqual(container["ports"], "x" * 2048)
         self.assertNotIn(placeholder, str(result) + str(self.gateway.audit.list_events()))
 
     async def test_permission_denied(self):

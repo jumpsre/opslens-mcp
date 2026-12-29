@@ -23,6 +23,37 @@ class PrivilegedFileTests(SecurityCase):
         self.assertTrue(passwd["common"] and wall["common"])
         self.assertEqual([row["mode"] for row in data["world_writable"]], ["0666", "0777"])
 
+    async def test_inaccessible_directories_with_and_without_matches(self):
+        denied = b"find: /opt/private: Permission denied\n"
+        self.respond("priv.setid", fixture("privfiles", "setid"), code=1, stderr=denied)
+        self.respond("priv.world_writable", code=1, stderr=denied * 2)
+        result = await self.success(TOOL, host_id="plain")
+        self.assertEqual(result["data"]["setid_count"], 3)
+        self.assertEqual(result["data"]["world_writable"], [])
+        self.assertEqual(result["data"]["world_writable_count"], 0)
+        detail = "some directories could not be searched; the list may be incomplete"
+        self.assertCountEqual(result["gaps"], [
+            {"field": field, "code": "PERMISSION_DENIED", "detail": detail}
+            for field in ("setid", "world_writable")
+        ])
+        self.assertNotIn("/opt/private", str(result) + str(self.gateway.audit.list_events()))
+
+    async def test_missing_directories_allow_empty_searches(self):
+        missing = b"find: /opt: No such file or directory\n"
+        self.respond("priv.setid", code=1, stderr=missing * 2)
+        self.respond("priv.world_writable", code=1, stderr=missing)
+        result = await self.success(TOOL)
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["data"]["setid"], [])
+        self.assertEqual(result["data"]["world_writable"], [])
+
+    async def test_other_failure_alongside_missing_directory(self):
+        self.respond("priv.setid", code=1, stderr=b"No such file or directory\nInput/output error\n")
+        self.respond("priv.world_writable", code=1, stderr=b"Permission denied\n")
+        result = await self.success(TOOL)
+        self.assertCountEqual([(gap["field"], gap["code"]) for gap in result["gaps"]],
+                              [("setid", "UNSUPPORTED"), ("world_writable", "PERMISSION_DENIED")])
+
     async def test_partial_records(self):
         self.respond("priv.setid", fixture("privfiles", "setid") + b"4755\troot\troot\t1\t1\t/opt/cut",
                      code=124)

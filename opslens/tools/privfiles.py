@@ -14,6 +14,11 @@ def _decode_record(line: bytes) -> str:
         return "\0"
 
 
+def _missing_directories_only(stderr: bytes) -> bool:
+    lines = stderr.strip().splitlines()
+    return bool(lines) and all(b"No such file or directory" in line for line in lines)
+
+
 async def list_privileged_files(ctx: ToolContext) -> dict:
     data = {}
     failures = []
@@ -23,12 +28,18 @@ async def list_privileged_files(ctx: ToolContext) -> dict:
         result = await ctx.run(entry)
         output = result.stdout
         code = _failure(ctx, entry, result)
+        denied = b"Permission denied" in result.stderr
+        if denied:
+            ctx.gap("PERMISSION_DENIED", "some directories could not be searched; the list may be incomplete",
+                    field)
         if code in ("TIMEOUT", "TRUNCATED"):
             ctx.gap(code, "File search incomplete.", field)
             output = output[:output.rfind(b"\n") + 1]
+        elif denied or _missing_directories_only(result.stderr):
+            code = None
         elif code and not output:
+            code = "UNSUPPORTED"
             ctx.gap(code, "File search unavailable.", field)
-        # find may exit nonzero for missing directories even with usable records.
         try:
             rows, skipped = parse("\n".join(map(_decode_record, output.split(b"\n"))))
         except PARSE_ERRORS:
@@ -45,8 +56,6 @@ async def list_privileged_files(ctx: ToolContext) -> dict:
     if len(failures) == 2:
         if "TIMEOUT" in failures:
             raise ToolError("TIMEOUT")
-        if all(code == "PERMISSION_DENIED" for code in failures):
-            raise ToolError("PERMISSION_DENIED")
         raise ToolError("UNSUPPORTED")
     return _redact(ctx, data)
 

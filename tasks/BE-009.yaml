@@ -35,7 +35,9 @@ description: |
   测试用注入的假 Transport（按 argv 返回 tests/fixtures 中的样例），并对每个结果调用 contracts/validate.py 的 check_result。
   每个工具都要测试：contracts/examples/<工具>.args.json 的非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用。
 
-  list_processes：执行 proc.list；因不支持 unit 列而失败时退到 proc.list_nounit（unit 为 None，记 UNSUPPORTED）。
+  list_processes：执行 proc.list 与 proc.comm（契约 0.2.2：程序名单独取）；proc.list 因不支持 unit 列而失败时退到 proc.list_nounit（unit 为 None，记 UNSUPPORTED）。
+  用 parsers.processes 的 parse_ps（返回 (行, 跳过的畸形行数)）、parse_comm、attach_comm 合并；跳过行数大于 0 时记 PARSE_FAILED 缺口；proc.comm 失败时仍用 attach_comm 的退路（args 第一个词的 basename）并记缺口。
+  解析异常有两个类：opslens.parsers.host.ParseError 与 opslens.parsers.processes.ParseError，都要处理。
   name 过滤（不区分大小写，匹配 comm 或 cmdline 原文的子串）在脱敏之前进行，但返回的 cmdline 必须是脱敏后的并截断到 2048 字符。
   按 sort 排序（cpu 或 mem，降序，pid 升序作次序），取 limit 条（默认 30）；total_count 为过滤后、截取前的数量；
   被 limit 截取不算缺口。restricted 主机 cmdline 为 None 并记 WITHHELD_BY_POLICY，且 name 过滤只匹配 comm。

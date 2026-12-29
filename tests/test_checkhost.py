@@ -125,7 +125,12 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 fake = FakeTransport()
                 fake.responses["check.sudo_list"] = listing
                 checks = await check_host(inventory(enabled), "node", fake)
-                self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), expected)
+                rules = next(c for c in checks if c.name == "sudo-rules")
+                self.assertEqual(rules.status, expected)
+                self.assertEqual(rules.detail, (
+                    "Sudo not configured. Set sudo = false for this host to avoid failed sudo records "
+                    "in the target's auth log."
+                ) if enabled else "Sudo not configured")
 
     async def test_disabled_sudo(self):
         fake = FakeTransport()
@@ -158,6 +163,16 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(tool, next(c.detail for c in checks if c.name == name))
                 self.assertNotIn("EXAMPLE", repr(checks))
 
+    async def test_check_host_retries_denied_sudo(self):
+        fake = FakeTransport()
+        config = inventory()
+        fake.responses["net.listen_sudo"] = result("", 1, "not allowed")
+        for expected in ("WARN", "PASS"):
+            checks = await check_host(config, "node", fake)
+            self.assertEqual(next(c.status for c in checks if c.name == "sudo-listeners"), expected)
+            fake.responses["net.listen_sudo"] = result()
+        self.assertEqual(fake.argv.count(catalog.render("net.listen_sudo")), 2)
+
     async def test_missing_security_programs(self):
         fake = FakeTransport()
         for key in ("acct.lslogins_sudo", "sudo.rules_sudo", "ssh.effective_sudo"):
@@ -188,8 +203,8 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 checks = {c.name: c for c in await check_host(inventory(), "node", fake)}
                 self.assertEqual(checks["groups"].status, "PASS")
                 logs = checks["log-groups"]
-                self.assertEqual(logs.status, "PASS" if journal and adm else "WARN")
-                self.assertEqual("read_journal" in logs.detail, not journal)
+                self.assertEqual(logs.status, "PASS" if adm else "WARN")
+                self.assertEqual("read_journal" in logs.detail, not (journal or adm))
                 self.assertEqual("/var/log" in logs.detail, not adm)
                 self.assertEqual("RHEL" in logs.detail, not adm)
                 self.assertNotIn("EXAMPLE", repr(checks))

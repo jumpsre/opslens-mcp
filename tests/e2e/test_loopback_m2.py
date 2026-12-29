@@ -86,6 +86,7 @@ class LoopbackM2Tests(unittest.IsolatedAsyncioTestCase):
         self.gateway = Gateway(config.load(write_config(self.server)))
         self.addCleanup(self.gateway.close)
         self.calls: list[tuple[str, str, str]] = []
+        self.escape_request_id: str | None = None
 
     async def call(self, tool: str, *, outcomes: tuple[str | None, ...] = (None,),
                    reason: str | None = None, **args: str | int) -> dict:
@@ -122,13 +123,16 @@ class LoopbackM2Tests(unittest.IsolatedAsyncioTestCase):
             expected.extend([(request_id, tool, "START", None), (request_id, tool, "END", status)])
         self.assertEqual([row[:4] for row in rows], expected)
         allowed = catalog_entries()
-        for index, (_, tool, phase, status, raw) in enumerate(rows):
+        for index, (request_id, tool, phase, status, raw) in enumerate(rows):
             with self.subTest(call=index // 2, tool=tool, phase=phase):
                 commands = json.loads(raw) if raw is not None else []
                 entries = [command["entry"] for command in commands]
                 for entry in entries:
                     self.assertIn(entry, allowed)
-                if phase == "START" or status in ("DENIED", "INVALID_ARGUMENT"):
+                if phase == "END" and request_id == self.escape_request_id:
+                    # Catalog path checks 3–4 require resolution before rejecting an escaping link.
+                    self.assertEqual(entries, ["file.realpath"])
+                elif phase == "START" or status in ("DENIED", "INVALID_ARGUMENT"):
                     self.assertEqual(entries, [])
                 else:
                     self.assertTrue(entries)
@@ -139,8 +143,10 @@ class LoopbackM2Tests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["data"]["content"].splitlines() == ["mode=test", "password=[REDACTED]"])
 
     async def test_config_errors(self) -> None:
+        with self.subTest(case="escape"):
+            result = await self.call("read_config", path=str(self.conf / "escape"), outcomes=("DENIED",))
+            self.escape_request_id = result["request_id"]
         for path, code, reason in (
-            (self.conf / "escape", "DENIED", None),
             (self.conf / "server.key", "DENIED", None),
             (self.conf / "binary", "UNSUPPORTED", "binary_file"),
             (self.conf / "missing", "UNSUPPORTED", "not_found"),

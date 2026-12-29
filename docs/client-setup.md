@@ -34,11 +34,14 @@ sudo = true                     # 目标机已放置 sudoers 模板
 [hosts.app-01]
 address = "192.0.2.11"
 labels = { env = "prod", system = "orders", dc = "center-a" }
+tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime"]
+read_paths = ["/etc/nginx", "/opt/orders/conf"]      # 允许读配置的目录
+log_paths = ["/var/log/nginx", "/opt/orders/logs"]   # 允许读日志的目录
 
 [hosts.db-01]
 address = "192.0.2.40"
 labels = { env = "prod", system = "orders", role = "database" }
-sensitivity = "restricted"      # 不返回命令行和启动命令
+sensitivity = "restricted"      # 不返回命令行、启动命令、文件内容和日志
 sudo = false
 ```
 
@@ -46,7 +49,9 @@ sudo = false
 
 - `address` 只能是 IP 地址。
 - `labels` 随意定义，模型可以用它筛选主机（例如"检查 system=orders 的所有主机"）。
-- `sensitivity` 三档：`standard`（默认）、`restricted`（不返回命令行）、`metadata_only`（只允许主机信息、资源、磁盘）。
+- `tool_groups` 决定这台主机开放哪些工具。默认是 `inventory`、`resources`、`processes`、`services`、`network`；读配置和目录要加 `files`，读日志和 journal 要加 `logs`，容器清单要加 `runtime`。
+- `read_paths`、`log_paths` 是文件和日志工具能访问的目录。不写就读不了任何文件。放行原则和哪些文件永远读不到，见 [onboarding.md](onboarding.md#放行哪些目录)。
+- `sensitivity` 三档：`standard`（默认）、`restricted`（不返回命令行、文件内容和日志，只给元数据）、`metadata_only`（只允许主机信息、资源、磁盘、I/O、内核参数、网络配置）。
 - 配置文件不含密钥，但**不能被其他用户写入**，否则 OpsLens 拒绝加载：
 
 ```bash
@@ -109,12 +114,22 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 
 > 用 routine-inspection 巡检 env=prod 的所有主机，关键进程是 nginx 和 java。
 
-也可以直接提问，例如"app-01 上 8080 端口是哪个进程在监听？它是怎么启动的？"
+交维检查：
+
+> 订单系统准备交维。用 handover-review 检查 system=orders 的主机，应用单元是 orders.service，配置在 /opt/orders/conf，日志在 /opt/orders/logs。出一份给研发的整改方案。
+
+故障排查：
+
+> app-01 上的 orders 服务从今天下午三点左右开始频繁重启。用 troubleshooting 帮我查原因。
+
+也可以直接提问，例如"app-01 上 8080 端口是哪个进程在监听？它是怎么启动的？""app-01 现在连着哪些数据库？"
 
 读结果时注意：
 
 - 结论后面的 `E-` 开头的编号是证据编号，可以据此在审计库中追溯。
 - 模型说"未能确认""进程未归属"时，通常是该主机没有配置 sudo 规则，或敏感级别不允许返回该信息。这不是故障。
+- 配置和日志里的 `[REDACTED]` 是 OpsLens 遮盖的口令，不是文件里原本的内容。
+- 模型说某个文件"被拒绝"时，是该目录没有放行或文件属于密钥类。需要的话在配置里放行对应目录后重试。
 - 资源数据是采集那一刻的单次采样，不代表趋势。
 
 ## 六、审计
@@ -126,7 +141,7 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 .venv/bin/opslens audit --host app-01 --json
 ```
 
-- 一次调用有 `START` 和 `END` 两行。只有 `START` 表示调用被中断（客户端取消或断开）。
+- 一次调用有 `START` 和 `END` 两行。被客户端取消或因断开而中断的调用，`END` 的状态是 `CANCELLED`；进程被强制终止时可能只有 `START`。
 - 审计默认保留 180 天，证据（返回给模型的同一份已脱敏结果）默认保留 30 天，可在配置的 `[opslens]` 中调整。
 - 审计库写不进去时，OpsLens 拒绝执行任何采集。
 
@@ -138,6 +153,12 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 | 工具返回 `UNAVAILABLE`，`reason` 为 `host_key` | 主机指纹未登记或已变化。按 [onboarding.md](onboarding.md#四在工作站上登记主机指纹) 重新核对登记，不要绕过 |
 | `UNAVAILABLE`，`reason` 为 `auth` | 公钥未下发、账户被锁或私钥路径不对 |
 | `list_listeners` 结果里进程为空，`attribution` 不是 `full` | 目标机没有 sudoers 规则。放置模板，或接受这一限制并在配置中写 `sudo = false` |
-| 工具返回 `DENIED` | 主机不在配置中、该主机未启用这组工具，或敏感级别不允许 |
+| 工具返回 `DENIED` | 主机不在配置中、该主机未启用这组工具（`tool_groups`），或敏感级别不允许 |
+| `read_config`、`read_log`、`list_directory` 返回 `DENIED` | 路径不在该主机的 `read_paths`/`log_paths` 内，或文件属于密钥类（私钥、`*.key`、名字带 `secret` 等），或是指向放行目录之外的符号链接。前者在配置里放行目录即可；后两者是有意拒绝 |
+| 文件工具返回 `PERMISSION_DENIED` | 路径已放行，但只读账户本身没有读权限。由管理员把账户加入相应的组，或调整目录的组权限 |
+| `read_journal` 返回 `PERMISSION_DENIED` | 只读账户不在 `systemd-journal` 组。见 [onboarding.md](onboarding.md) 第二步 |
+| 文件工具返回 `UNSUPPORTED`，原因 `binary_file` | 文件含二进制内容或是压缩文件（如轮转后的 `.gz` 日志），不支持读取 |
+| `list_containers` 返回 `UNSUPPORTED` | 主机没装 Docker，或 Docker 版本太旧不支持 `--format json`。不代表主机上没有容器（可能用的是其他运行时） |
+| `list_connections` 的 `attribution` 不是 `full` | 没有对应的 sudo 规则，连接归属不到进程 |
 | 所有调用都返回 `AUDIT_UNAVAILABLE` | 状态目录或审计库不可写。检查 `~/.local/state/opslens` 的属主和权限 |
 | `opslens serve` 提示无法加载 MCP 服务 | 没有在装了依赖的虚拟环境里运行。使用 `.venv/bin/opslens` |

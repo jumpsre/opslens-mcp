@@ -1,0 +1,18 @@
+{
+  "tool": "get_io_stats",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "device": "sda"
+    },
+    {},
+    {
+      "host_id": "app-01\n"
+    }
+  ]
+}

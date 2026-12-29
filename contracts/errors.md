@@ -1,6 +1,6 @@
 # 错误码与缺口码
 
-契约版本 0.2.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
+契约版本 0.3.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
 
 ## 两种结果
 - **失败**：整个调用没有可用数据，返回 `{"request_id", "error": {"code", "message", "details"?}}`。
@@ -21,6 +21,25 @@
 | `REDACTION_FAILED` | 脱敏过程出错 | 脱敏器异常 | 停止。不回退为未脱敏内容 |
 | `AUDIT_UNAVAILABLE` | 审计库不可写 | 打开或写入失败 | 停止全部采集，通知使用者 |
 | `INTERNAL` | 未预期的内部错误 | 其他异常 | 报告 `request_id` |
+
+## 原因（`error.details.reason`）
+只有下表的固定取值会出现在响应中；实现用白名单映射，不透传任意字符串。
+
+| 错误码 | 原因 | 固定消息 | 含义 |
+|---|---|---|---|
+| `UNAVAILABLE` | `connect` | Host unavailable. | 网络不通或连接超时 |
+| `UNAVAILABLE` | `auth` | Host unavailable. | 公钥认证失败 |
+| `UNAVAILABLE` | `host_key` | Host unavailable. | 主机指纹未登记或不符 |
+| `UNSUPPORTED` | `unit_not_found` | Unit not found. | 服务单元不存在 |
+| `UNSUPPORTED` | `process_not_found` | Process not found. | 该 PID 不存在或已退出 |
+| `UNSUPPORTED` | `not_found` | Not found. | 路径在允许范围内但不存在 |
+| `UNSUPPORTED` | `not_regular_file` | Not a regular file. | 目标不是普通文件 |
+| `UNSUPPORTED` | `not_directory` | Not a directory. | 目标不是目录 |
+| `UNSUPPORTED` | `binary_file` | Binary or undecodable file. | 含 NUL 字节或无法解码 |
+| `PERMISSION_DENIED` | `journal_group` | Command permission denied. | 只读账户不在 `systemd-journal` 组 |
+| `PERMISSION_DENIED` | `file_mode` | Command permission denied. | 只读账户对该文件或目录没有读权限 |
+
+路径不在允许范围或命中拒绝清单时返回 `DENIED`，不带原因，也不区分路径是否存在。
 
 规则：
 - `message` 是固定的简短英文句子，不包含目标机输出、命令 stderr、文件路径以外的主机内部信息，也不包含密钥。

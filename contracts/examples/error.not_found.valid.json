@@ -1,0 +1,10 @@
+{
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "error": {
+    "code": "UNSUPPORTED",
+    "message": "Not found.",
+    "details": {
+      "reason": "not_found"
+    }
+  }
+}

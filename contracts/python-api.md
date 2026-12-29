@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.2.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.3.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -39,6 +39,8 @@ def load(path: str | os.PathLike) -> Config
 - `load` 按 `contracts/schemas/config.json` 校验（`[defaults]` 合并进每台主机之后再校验必填项），不合法抛 `ConfigError`，消息指出字段。
 - 未给出的值取 `contracts/examples/config.example.toml` 中的默认值；`tool_groups` 默认 `["inventory", "resources", "processes", "services", "network"]`，`sudo` 默认 `false`，`sensitivity` 默认 `standard`。
 - 配置文件权限若允许其他用户写入，抛 `ConfigError`。
+- `labels` 的键须匹配 `^[A-Za-z0-9_.-]{1,32}$`，否则抛 `ConfigError`（0.3.0 新增）。
+- `read_paths`、`log_paths` 的每一项须是不含 `..` 段的绝对路径；加载时做词法规范化（合并连续 `/`、去掉结尾 `/`）。
 
 ## `opslens.executor`
 ```python
@@ -109,7 +111,7 @@ def validate_arguments(tool: str, arguments: Any) -> list[str]   # 空列表表�
 def run(config: Config) -> None      # 阻塞运行 stdio MCP 服务，直到客户端断开
 ```
 - 只有本模块可以导入 `mcp`。`opslens.cli` 的 `serve` 子命令在函数内部延迟导入本模块，使其余子命令在未安装 `mcp` 时仍可用。
-- 主体取 `getpass.getuser()`。每个工具的名称、说明、输入模式取自 `TOOL_SPECS`；工具返回 `Gateway.call` 的结果，不做改写。
+- 主体取进程 UID 对应的账户名（`pwd.getpwuid(os.getuid()).pw_name`，查不到时为 `uid:<数字>`）。不使用 `getpass.getuser()`，因为它优先读取可被伪造的环境变量。每个工具的名称、说明、输入模式取自 `TOOL_SPECS`；工具返回 `Gateway.call` 的结果，不做改写。
 
 ## `opslens.cli`
 入口 `opslens`（`opslens.cli:main`）。
@@ -122,3 +124,54 @@ def run(config: Config) -> None      # 阻塞运行 stdio MCP 服务，直到客
 | `opslens report SNAPSHOT.json` | 生成 Markdown 报告（M3 扩展） | 0 |
 
 `--config` 缺省读环境变量 `OPSLENS_CONFIG`，再缺省为 `~/.config/opslens/config.toml`。
+
+## 0.3.0 新增（M2）
+
+### `opslens.catalog`
+- `ENTRIES` 增加 `contracts/catalog.md` 的 M2 命令表全部条目；仍须与文档逐字一致。
+- 占位符可以嵌在参数内部（如 `/proc/{pid}/limits`、`--since=-{minutes}min`）。一个参数内至多一个占位符；`render` 用校验后的值替换，返回的仍是参数数组。模板自检相应放宽：凡出现 `{名称}` 的参数，其名称必须在 `params` 中声明，反之亦然。
+- 占位符校验规则见 `catalog.md` 的"占位符校验"；`path`、`cron_file` 用完整匹配，`pid`、`minutes` 只接受 `int`（不接受 `bool`、字符串）。
+
+### `opslens.pathpolicy`
+```python
+class PathDenied(Exception): ...
+
+def normalize(path: str) -> str                                   # 合并连续 '/'，去掉结尾 '/'
+def is_secret_path(path: str) -> bool                             # 命中拒绝清单
+def is_listable(path: str) -> bool                                # 目录未命中"路径前缀/路径段"规则
+def check(host: HostConfig, tool: str, path: str) -> str          # 返回规范化路径；不通过抛 PathDenied
+```
+- 纯函数，无 I/O。规则见 `catalog.md` 的"路径策略"。`check` 同时用于模型给出的路径和 `realpath` 解析后的路径。
+- `tool` 为 `read_config`、`read_log`、`list_directory` 之一，决定使用哪组允许前缀与哪类拒绝规则。
+
+### `opslens.textio`
+```python
+class BinaryData(ValueError): ...
+
+def decode(data: bytes) -> tuple[str, str]      # (文本, "utf-8" | "gb18030")；含 NUL 或两种编码都失败抛 BinaryData
+def tail_lines(text: str, *, drop_first_partial: bool) -> list[str]
+def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> tuple[list[str], int, bool]
+                                                # (返回的行, 匹配总数, 是否截断)；取最后 max_lines 条匹配行，保持时间顺序
+```
+- `contains` 为不区分大小写的普通子串匹配，不是正则。
+- 单行超过 2000 个字符时截断到 2000（在脱敏之后）。
+
+### `opslens.redact`（文本规则扩充）
+`redact_text` 在 0.2.2 的基础上必须另外覆盖：
+- 空格分隔的"键 值"行，键经规范化后敏感：`requirepass <v>`、`masterauth <v>`、`password <v>`、`auth <v>`（如 keepalived 的 `auth_pass <v>`）。仅当该行恰为"键 + 空白 + 一个值"或值带引号时适用，避免误伤普通句子。
+- XML：`<password><v></password>` 这类元素（标签名敏感），以及 `name="password" value="<v>"`、`key="…secret…" value="<v>"` 这类属性对。
+- YAML 多行：`password:` 后以更深缩进另起一行的值，以及 `|`、`>` 块标量。
+- 规范化键名以 `key` 结尾时敏感（`--key=<v>`、`jwt-signing-key`、`secret_key_base`），但值是以 `/` 开头的路径时不遮盖（`ssl_certificate_key /etc/nginx/x.key`、`--keyfile=/path`）。
+- 任意程序的 `--user <u>:<v>` 与 `-u <u>:<v>`（只遮盖冒号之后）。
+- 独立出现的令牌形态：JWT（`eyJ` 开头的三段）、`AKIA` 开头的 20 位访问键、`ghp_`/`github_pat_`、`xox[abprs]-`、`sk-` 开头的长串。
+- 行为不变的要求：幂等；不输出原值的任何派生信息；异常向上抛出。
+
+### `opslens.policy`
+- `tool_allowed`、`withhold_fields` 扩展到 M2 工具，取值见 `docs/spec/09-api-contracts.md` 的"敏感级别对 M2 工具的影响"。测试须逐格断言。
+
+### `opslens.parsers`
+- 包级导出唯一的 `ParseError`（`opslens.parsers.ParseError`）。`opslens.parsers.host.ParseError` 与 `opslens.parsers.processes.ParseError` 保留为它的别名，以兼容现有导入。新解析模块只使用包级的那一个。
+
+### `opslens.gateway`
+- `_error` 的原因白名单扩充为 `contracts/errors.md` 的"原因"表。
+- 被取消的调用应尽力写入审计 `END`（状态 `CANCELLED`，不属于对外错误码，仅出现在审计中）后再向上传播取消；写不进去时保持只有 `START`。

@@ -1,0 +1,60 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_process_detail",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": true,
+  "gaps": [
+    {
+      "code": "PERMISSION_DENIED",
+      "detail": "open file descriptors of another user's process cannot be counted without root",
+      "field": "open_fds"
+    }
+  ],
+  "redactions": 1,
+  "data": {
+    "pid": 2314,
+    "ppid": 1,
+    "user": "orders",
+    "comm": "java",
+    "cmdline": "/usr/bin/java -Xms2g -Xmx4g -Dspring.datasource.password=[REDACTED] -jar /opt/orders/orders.jar",
+    "unit": "orders.service",
+    "state": "S (sleeping)",
+    "cpu_pct": 38.2,
+    "mem_pct": 21.4,
+    "rss_kib": 3481200,
+    "vsz_kib": 9120044,
+    "swap_kib": 0,
+    "threads": 96,
+    "elapsed_s": 864000,
+    "open_fds": null,
+    "limits": {
+      "open_files": {
+        "soft": "1024",
+        "hard": 4096
+      },
+      "processes": {
+        "soft": 63385,
+        "hard": 63385
+      },
+      "core_file_size": {
+        "soft": 0,
+        "hard": "unlimited"
+      },
+      "stack_size": {
+        "soft": 8388608,
+        "hard": "unlimited"
+      },
+      "locked_memory": {
+        "soft": 65536,
+        "hard": 65536
+      },
+      "address_space": {
+        "soft": "unlimited",
+        "hard": "unlimited"
+      }
+    }
+  }
+}

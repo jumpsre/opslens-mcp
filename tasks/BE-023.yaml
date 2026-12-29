@@ -56,7 +56,7 @@ verify:
     run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
     timeout_sec: 300
   - name: tools
-    run: python3 -m unittest discover -s tests -p "test_tools*.py" -v
+    run: python3 -m unittest discover -s tests -p "test_tools_*.py" -v
     timeout_sec: 300
   - name: baseline
     run: python3 -m unittest discover -s tests -p "test_baseline.py" -v

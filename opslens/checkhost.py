@@ -9,8 +9,22 @@ from opslens.config import Config, ConfigError
 from opslens.executor import ExecResult, Transport, ssh_transport
 
 _PRIVILEGED = set(b"root wheel sudo admin docker disk lxd shadow".split())
-_SS = " ".join(catalog.render("net.listen_sudo")).encode()
-_ALLOWED = {directory + b"/" + _SS for directory in (b"/usr/sbin", b"/usr/bin", b"/sbin", b"/bin")}
+_SUDO_DIRS = {
+    "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
+    "find": ("/bin", "/usr/bin"),
+    "docker": ("/bin", "/usr/bin", "/usr/local/bin"),
+}
+_ALLOWED = {
+    (directory + "/" + " ".join(catalog.render(key))).encode()
+    for key, entry in catalog.ENTRIES.items() if entry.sudo
+    for directory in _SUDO_DIRS[entry.argv[0]]
+}
+_SUDO_CHECKS = (
+    ("net.listen_sudo", "sudo-listeners", "list_listeners"),
+    ("net.conn_sudo", "sudo-connections", "list_connections"),
+    ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
+    ("ctr.docker_sudo", "sudo-docker", "list_containers"),
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +70,20 @@ def _groups(result: ExecResult) -> Check:
     return Check("groups", "PASS", "No privileged groups")
 
 
+def _log_groups(result: ExecResult) -> Check:
+    groups = result.stdout.split()
+    if _error(result) or not groups:
+        return Check("log-groups", "WARN", "Cannot determine log groups")
+    warnings = []
+    if b"systemd-journal" not in groups:
+        warnings.append("Missing systemd-journal group. read_journal unavailable.")
+    if b"adm" not in groups:
+        warnings.append("Missing adm group (normal on RHEL). Most files under /var/log may be unreadable.")
+    if warnings:
+        return Check("log-groups", "WARN", " ".join(warnings))
+    return Check("log-groups", "PASS", "Both log groups present")
+
+
 def _permissions(result: ExecResult) -> Check:
     mode = re.fullmatch(rb"([0-7]{1,4}):[^:\r\n]+:[^:\r\n]+", result.stdout.strip())
     if (error := _error(result)) or not mode:
@@ -70,8 +98,19 @@ def _denied(result: ExecResult) -> bool:
             and any(msg in result.stderr.lower() for msg in (b"a password is required", b"not allowed")))
 
 
-def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
-    missing = Check("sudo-rules", "WARN" if enabled else "PASS", "Sudo not configured")
+def _sudo_access(name: str, tool: str, result: ExecResult) -> Check:
+    if _denied(result):
+        return Check(name, "WARN", f"Sudo denied, {tool} will use reduced access")
+    if (name == "sudo-docker" and result.exit_code == 127
+            and not (result.failure or result.timed_out or result.truncated)):
+        return Check(name, "PASS", "Docker not installed")
+    if error := _error(result):
+        return Check(name, "FAIL", error)
+    return Check(name, "PASS", f"Sudo available for {tool}")
+
+
+def _sudo_rules(result: ExecResult) -> Check:
+    missing = Check("sudo-rules", "WARN", "Sudo not configured")
     unsafe = Check("sudo-rules", "FAIL", "Sudo rule outside approved catalog")
     listing = result.stdout.strip()
     if result.truncated or result.timed_out or result.failure:
@@ -128,18 +167,17 @@ async def check_host(config: Config, host_id: str, transport: Transport = ssh_tr
         checks.append(Check("account", "PASS", "Home and login shell identified"))
     else:
         checks.append(Check("account", "FAIL", "Invalid or unavailable account record"))
-    checks.append(_groups(await run("check.groups")))
+    groups = await run("check.groups")
+    checks.append(_groups(groups))
     if home:
         checks.append(_permissions(await run("check.home", home=home)))
     else:
         checks.append(Check("home", "FAIL", "Home directory unavailable"))
-    checks.append(_sudo_rules(await run("check.sudo_list"), host.sudo))
     if host.sudo:
-        result = await run("net.listen_sudo")
-        if _denied(result):
-            checks.append(Check("sudo-ss", "WARN", "Sudo denied, list_listeners will use reduced access"))
-        elif error := _error(result):
-            checks.append(Check("sudo-ss", "FAIL", error))
-        else:
-            checks.append(Check("sudo-ss", "PASS", "Privileged listener query available"))
+        checks.append(_sudo_rules(await run("check.sudo_list")))
+        for key, name, tool in _SUDO_CHECKS:
+            checks.append(_sudo_access(name, tool, await run(key)))
+    else:
+        checks.append(Check("sudo-rules", "PASS", "Sudo disabled in configuration, rules not checked"))
+    checks.append(_log_groups(groups))
     return checks

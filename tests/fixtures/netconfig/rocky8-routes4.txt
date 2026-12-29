@@ -1,0 +1,2 @@
+default via 192.0.2.1 dev ens192 metric 100
+192.0.2.0/24 dev ens192 proto kernel scope link src 192.0.2.12

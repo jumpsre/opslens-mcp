@@ -5,7 +5,7 @@ from pathlib import Path
 from contracts.validate import SCHEMAS, load, validate
 from opslens.parsers import ParseError
 from opslens.parsers.cluster import (
-    HINTS, KNOWN_SOFTWARE, build_components, match_components, parse_secondary_addresses,
+    FRAGMENT_LAUNCHERS, HINTS, KNOWN_SOFTWARE, build_components, match_components, parse_secondary_addresses,
 )
 from opslens.parsers.connections import parse_established
 from opslens.parsers.network import parse_ss
@@ -46,11 +46,39 @@ class ClusterTests(unittest.TestCase):
                     self.assertNotIn(rule.name, names(comm + "-test", comm))
                 for fragment in rule.fragments:
                     command = f"/example/{fragment}.jar --test"
-                    self.assertIn(rule.name, names(rule.fragment_comm or "java", command))
+                    launcher = "python3" if rule.name == "patroni" else "java"
+                    self.assertIn(rule.name, names(rule.fragment_comm or launcher, command))
                     if rule.fragment_comm:
                         self.assertNotIn(rule.name, names("java", command))
                         self.assertNotIn(rule.name, names(rule.fragment_comm, "other"))
         self.assertEqual(names("java", "unrelated"), {})
+
+    def test_java_references_in_unrelated_commands(self):
+        java = {"kafka", "rocketmq", "zookeeper", "nacos", "elasticsearch"}
+        self.assertEqual(FRAGMENT_LAUNCHERS, {
+            **dict.fromkeys(java, ("java",)), "patroni": ("python*", "patroni"),
+        })
+        references = (
+            "kafka.Kafka NamesrvStartup BrokerStartup QuorumPeerMain nacos-server.jar "
+            "com.alibaba.nacos org.elasticsearch --cluster-enabled --wsrep --server-id"
+        )
+        processes = [
+            dict(pid=pid, comm=comm, cmdline=f"{comm} {references}")
+            for pid, comm in enumerate(("bash", "grep", "python3", "vim", "java-helper"), 1)
+        ]
+        self.assertEqual(match_components(processes), {})
+        processes.append(dict(pid=10, comm="java", cmdline="java org.example.QuorumPeerMain"))
+        components = build_components(processes, [], [], cmdline_redactor=str, include_hints=True)
+        self.assertEqual(components, [dict(name="zookeeper", category="coordination", pids=[10],
+                                           units=[], listening_ports=[], peers=[], hints=[])])
+
+    def test_patroni_requires_launcher_and_fragment(self):
+        for comm in ("python", "python3", "python3.11", "patroni", "patronictl", "grep", "java", "bash"):
+            with self.subTest(comm=comm):
+                row = dict(pid=1, comm=comm, cmdline="/usr/bin/patroni /etc/example.yml")
+                self.assertEqual("patroni" in match_components([row]),
+                                 comm in {"python", "python3", "python3.11", "patroni"})
+                self.assertEqual(match_components([dict(row, cmdline="unrelated")]), {})
 
     def test_snapshot_join(self):
         rows, skipped = parse_ps(

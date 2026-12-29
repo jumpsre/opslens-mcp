@@ -10,6 +10,17 @@ from . import ParseError
 from .host import parse_addresses
 
 
+# A command line may quote class names or options from unrelated documentation.
+FRAGMENT_LAUNCHERS = {
+    "kafka": ("java",),
+    "rocketmq": ("java",),
+    "zookeeper": ("java",),
+    "nacos": ("java",),
+    "elasticsearch": ("java",),
+    "patroni": ("python*", "patroni"),
+}
+
+
 @dataclass(frozen=True)
 class Software:
     name: str
@@ -22,6 +33,9 @@ class Software:
         if comm in self.comms:
             return True
         if not self.fragments or (self.fragment_comm and comm != self.fragment_comm):
+            return False
+        launchers = FRAGMENT_LAUNCHERS.get(self.name)
+        if launchers and not any(fnmatchcase(comm, pattern) for pattern in launchers):
             return False
         return any(fragment in cmdline for fragment in self.fragments)
 
@@ -69,7 +83,7 @@ def match_components(processes: list[dict]) -> dict[str, dict]:
             pid = row.get("pid")
             if type(pid) is not int or pid < 1:
                 continue
-            if not rule.matches(row.get("comm", ""), row.get("cmdline") or ""):
+            if not rule.matches(row.get("comm") or "", row.get("cmdline") or ""):
                 continue
             pids.add(pid)
             unit = row.get("unit")

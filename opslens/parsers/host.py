@@ -101,11 +101,19 @@ def parse_virt(text: str) -> str | None:
     return None if value == "none" else value
 
 
-def parse_timesync(text: str) -> bool:
-    value = text.strip()
-    if value not in ("yes", "no"):
-        raise ParseError("Invalid synchronization state")
-    return value == "yes"
+def parse_timesync_files(text: str) -> bool | None:
+    paths = text.splitlines()
+    if "/run/systemd/timesync" not in paths:
+        return None
+    return "/run/systemd/timesync/synchronized" in paths
+
+
+def parse_timesync_chrony(text: str) -> bool | None:
+    for line in text.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "Leap status" and value.strip():
+            return value.strip() != "Not synchronised"
+    return None
 
 
 def parse_addresses(text: str, *, include_loopback: bool = False) -> list[dict[str, str | int]]:

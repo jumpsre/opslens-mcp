@@ -1,0 +1,2 @@
+Stratum         : 3
+Leap status     : Normal

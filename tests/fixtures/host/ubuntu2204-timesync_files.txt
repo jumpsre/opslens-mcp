@@ -1,0 +1,2 @@
+/run/systemd/timesync
+/run/systemd/timesync/synchronized

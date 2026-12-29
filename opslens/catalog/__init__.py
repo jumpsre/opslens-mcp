@@ -7,6 +7,9 @@ from types import MappingProxyType
 from typing import Any
 
 
+_PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+
+
 @dataclass(frozen=True)
 class Entry:
     id: str
@@ -19,8 +22,13 @@ class Entry:
     def __post_init__(self) -> None:
         if any(re.search(r"[|><;&`$\r\n]", arg) for arg in self.argv):
             raise ValueError("Unsafe command template")
-        placeholders = {arg for arg in self.argv if "{" in arg or "}" in arg}
-        if placeholders != {"{" + key + "}" for key in self.params}:
+        placeholders = set()
+        for arg in self.argv:
+            literal, count = _PLACEHOLDER.subn("", arg)
+            if count > 1 or "{" in literal or "}" in literal:
+                raise ValueError("Invalid command placeholders")
+            placeholders.update(_PLACEHOLDER.findall(arg))
+        if placeholders != self.params.keys():
             raise ValueError("Invalid command placeholders")
         object.__setattr__(self, "params", MappingProxyType(dict(self.params)))
 
@@ -30,6 +38,15 @@ def _matching(pattern: str) -> Callable[[Any], str]:
         if type(value) is not str or not re.fullmatch(pattern, value):
             raise ValueError("Invalid command argument")
         return value
+
+    return validate
+
+
+def _positive_int(maximum: int) -> Callable[[Any], str]:
+    def validate(value: Any) -> str:
+        if type(value) is not int or not 1 <= value <= maximum:
+            raise ValueError("Invalid command argument")
+        return str(value)
 
     return validate
 
@@ -48,6 +65,11 @@ def _pids(value: Any) -> str:
 
 
 _UNIT = _matching(r"[A-Za-z0-9][A-Za-z0-9_@.:-]{0,119}\.service")
+_PATH = _matching(r"^(?!.*(^|/)\.\.?(/|$))/[A-Za-z0-9_.@+,:=/-]{1,255}$")
+_CRON_FILE = _matching(r"/etc/cron\.d/[A-Za-z0-9_.-]{1,100}")
+_PRIORITY = _matching(r"err|warning|info|debug")
+_MINUTES = _positive_int(10080)
+_PID = _positive_int(4194304)
 _HOME = _matching(r"/[A-Za-z0-9_./-]{1,200}")
 _USER = _matching(r"[a-z_][a-z0-9_-]{0,31}")
 
@@ -107,6 +129,91 @@ _ENTRIES = (
         False,
         params={"pids": _pids},
     ),
+    Entry("file.realpath", ("realpath", "-e", "--", "{path}"), False, params={"path": _PATH}),
+    Entry("file.stat", ("stat", "-c", "%F:%s:%a:%U:%G:%Y", "--", "{path}"), False, params={"path": _PATH}),
+    Entry("file.head", ("head", "-c", "262144", "--", "{path}"), False, params={"path": _PATH}),
+    Entry("file.tail", ("tail", "-c", "1048576", "--", "{path}"), False, params={"path": _PATH}),
+    Entry(
+        "dir.list",
+        (
+            "find", "{path}", "-mindepth", "1", "-maxdepth", "1", "-printf",
+            r"%y\t%s\t%m\t%u\t%g\t%T@\t%f\t%l\n",
+        ),
+        False,
+        params={"path": _PATH},
+    ),
+    Entry(
+        "kern.sysctl",
+        (
+            "sysctl", "vm.swappiness", "vm.max_map_count", "vm.overcommit_memory", "vm.dirty_ratio",
+            "vm.dirty_background_ratio", "vm.nr_hugepages", "fs.file-max", "fs.nr_open", "fs.aio-max-nr",
+            "fs.inotify.max_user_watches", "fs.inotify.max_user_instances", "kernel.pid_max",
+            "kernel.threads-max", "kernel.shmmax", "kernel.shmall", "kernel.sem", "kernel.core_pattern",
+            "kernel.randomize_va_space", "net.core.somaxconn", "net.core.netdev_max_backlog",
+            "net.core.rmem_max", "net.core.wmem_max", "net.ipv4.tcp_max_syn_backlog",
+            "net.ipv4.ip_local_port_range", "net.ipv4.tcp_tw_reuse", "net.ipv4.tcp_fin_timeout",
+            "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_syncookies", "net.ipv4.tcp_max_tw_buckets",
+            "net.ipv4.ip_forward", "net.netfilter.nf_conntrack_max",
+        ),
+        False,
+    ),
+    Entry("kern.thp", ("cat", "/sys/kernel/mm/transparent_hugepage/enabled"), False),
+    Entry("kern.file_nr", ("cat", "/proc/sys/fs/file-nr"), False),
+    Entry("cron.system", ("head", "-c", "65536", "--", "/etc/crontab"), False),
+    Entry(
+        "cron.files",
+        (
+            "find", "/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly",
+            "/etc/cron.monthly", "-mindepth", "1", "-maxdepth", "1", "-type", "f",
+        ),
+        False,
+    ),
+    Entry("cron.read", ("head", "-c", "65536", "--", "{cron_file}"), False, params={"cron_file": _CRON_FILE}),
+    Entry("cron.users_sudo", ("find", "/var/spool/cron", "-type", "f"), True),
+    Entry(
+        "timer.units",
+        ("systemctl", "list-units", "--type=timer", "--all", "--no-legend", "--no-pager", "--plain"),
+        False,
+    ),
+    Entry("timer.list", ("systemctl", "list-timers", "--all", "--no-legend", "--no-pager"), False),
+    Entry(
+        "log.journal_unit",
+        (
+            "journalctl", "--no-pager", "-q", "-o", "short-iso", "-n", "5000", "-p", "{priority}",
+            "--since=-{minutes}min", "-u", "{unit}",
+        ),
+        False,
+        params={"priority": _PRIORITY, "minutes": _MINUTES, "unit": _UNIT},
+    ),
+    Entry(
+        "log.journal_kernel",
+        (
+            "journalctl", "--no-pager", "-q", "-o", "short-iso", "-n", "5000", "-p", "{priority}",
+            "--since=-{minutes}min", "-k",
+        ),
+        False,
+        params={"priority": _PRIORITY, "minutes": _MINUTES},
+    ),
+    Entry(
+        "proc.detail",
+        ("ps", "-o", "pid=,ppid=,user:32=,pcpu=,pmem=,rss=,vsz=,etimes=,nlwp=,unit:64=,args=", "-p", "{pid}"),
+        False,
+        params={"pid": _PID},
+    ),
+    Entry("proc.detail_comm", ("ps", "-o", "pid=,comm=", "-p", "{pid}"), False, params={"pid": _PID}),
+    Entry("proc.status", ("cat", "/proc/{pid}/status"), False, params={"pid": _PID}),
+    Entry("proc.limits", ("cat", "/proc/{pid}/limits"), False, params={"pid": _PID}),
+    Entry("proc.fds", ("ls", "/proc/{pid}/fd"), False, params={"pid": _PID}),
+    Entry("net.conn_sudo", ("ss", "-H", "-tnp", "state", "established"), True),
+    Entry("net.conn", ("ss", "-H", "-tnp", "state", "established"), False),
+    Entry("net.links", ("ip", "-o", "link", "show"), False),
+    Entry("net.routes4", ("ip", "route", "show"), False),
+    Entry("net.routes6", ("ip", "-6", "route", "show"), False),
+    Entry("net.resolv", ("cat", "/etc/resolv.conf"), False),
+    Entry("net.hosts", ("cat", "/etc/hosts"), False),
+    Entry("io.diskstats", ("cat", "/proc/diskstats"), False),
+    Entry("ctr.docker_sudo", ("docker", "ps", "-a", "--no-trunc", "--format", "json"), True),
+    Entry("ctr.docker", ("docker", "ps", "-a", "--no-trunc", "--format", "json"), False),
     Entry("check.groups", ("id", "-Gn"), False),
     Entry("check.sudo_list", ("sudo", "-n", "-l"), False),
     Entry("check.home", ("stat", "-c", "%a:%U:%G", "--", "{home}"), False, params={"home": _HOME}),
@@ -122,5 +229,5 @@ def render(entry_id: str, **params: Any) -> tuple[str, ...]:
     entry = ENTRIES.get(entry_id)
     if entry is None or params.keys() != entry.params.keys():
         raise ValueError("Unknown command or incorrect parameters")
-    values = {"{" + key + "}": validate(params[key]) for key, validate in entry.params.items()}
-    return tuple(values.get(arg, arg) for arg in entry.argv)
+    values = {key: validate(params[key]) for key, validate in entry.params.items()}
+    return tuple(_PLACEHOLDER.sub(lambda match: values[match[1]], arg) for arg in entry.argv)

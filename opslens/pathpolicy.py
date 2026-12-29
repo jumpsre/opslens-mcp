@@ -44,7 +44,7 @@ def is_secret_path(path: str) -> bool:
         not is_listable(path)
         or name in _NAMES
         or not _KEY_EXTENSIONS.isdisjoint(name.split(".")[1:])
-        or name.endswith(("_rsa", "_ed25519"))
+        or name.endswith(("_rsa", "_ed25519", "_key", "_dsa", "_ecdsa"))
         or "secret" in name
     )
 

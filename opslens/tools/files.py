@@ -57,25 +57,29 @@ def _paths(ctx: ToolContext, resolved: str) -> dict:
     return _redact(ctx, {"path": ctx.arguments["path"], "resolved_path": resolved})
 
 
-async def _read(ctx: ToolContext, resolved: str, entry: str, truncated: bool) -> tuple[str, str]:
+async def _read(ctx: ToolContext, resolved: str, entry: str, size: int) -> tuple[str, str, bool]:
     data = (await _run(ctx, entry, resolved)).stdout
+    limit = _LOG_LIMIT if entry == "file.tail" else _CONFIG_LIMIT
+    # A file can grow between stat and the bounded read.
+    truncated = size > limit or len(data) >= limit
     if truncated:
         data = textio.strip_partial_lines(data, first=entry == "file.tail", last=entry == "file.head")
     try:
-        return textio.decode(data)
+        text, encoding = textio.decode(data)
+        return text, encoding, truncated
     except textio.BinaryData:
         raise ToolError("UNSUPPORTED", "binary_file") from None
 
 
 async def read_config(ctx: ToolContext) -> dict:
     resolved, metadata = await _inspect(ctx, "read_config")
-    truncated = metadata["size_bytes"] > _CONFIG_LIMIT
     if "content" in ctx.withheld:
         ctx.gap("WITHHELD_BY_POLICY", "file content is not returned for hosts with sensitivity=restricted",
                 "content")
+        truncated = metadata["size_bytes"] > _CONFIG_LIMIT
         content = encoding = line_count = None
     else:
-        text, encoding = await _read(ctx, resolved, "file.head", truncated)
+        text, encoding, truncated = await _read(ctx, resolved, "file.head", metadata["size_bytes"])
         content = ctx.redact_text(text)
         # Replacing many short values can expand the text beyond the response schema.
         if len(content) > 400000:
@@ -90,8 +94,7 @@ async def read_config(ctx: ToolContext) -> dict:
 
 async def read_log(ctx: ToolContext) -> dict:
     resolved, metadata = await _inspect(ctx, "read_log")
-    truncated = metadata["size_bytes"] > _LOG_LIMIT
-    text, encoding = await _read(ctx, resolved, "file.tail", truncated)
+    text, encoding, truncated = await _read(ctx, resolved, "file.tail", metadata["size_bytes"])
     lines = [ctx.redact_text(line) for line in textio.tail_lines(text, drop_first_partial=False)]
     selected, matched, _ = textio.select_lines(
         lines, ctx.arguments.get("contains"), ctx.arguments.get("max_lines", 200)

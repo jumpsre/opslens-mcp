@@ -173,16 +173,19 @@ class FileTests(ToolCase):
         head = line + b"x" * (262144 - len(line) - 1) + char
         tail = char + b"x" * (1048576 - len(line) - 3) + b"\n" + line
         for tool, raw, window in (("read_config", head, head[:262144]), ("read_log", tail, tail[-1048576:])):
-            stat = f"regular file:{len(raw)}:640:a:b:0\n".encode()
-            self.prepare(tool, window, stat=stat)
-            data = (await self.success(tool, path=TOOLS[tool][0]))["data"]
-            self.assertEqual(data["encoding"], "utf-8")
-            self.assertTrue(data["truncated"])
-            if tool == "read_config":
-                self.assertEqual((data["content"], data["line_count"]), ("中文\n", 1))
-            else:
-                self.assertEqual(data["lines"], ["中文"])
-                self.assertEqual((data["scanned_lines"], data["matched_lines"]), (1, 1))
+            previous_size = 1048000 if tool == "read_log" else 262000
+            for size in (len(raw), previous_size):
+                with self.subTest(tool=tool, stat_size=size):
+                    stat = f"regular file:{size}:640:a:b:0\n".encode()
+                    self.prepare(tool, window, stat=stat)
+                    data = (await self.success(tool, path=TOOLS[tool][0]))["data"]
+                    self.assertEqual(data["encoding"], "utf-8")
+                    self.assertTrue(data["truncated"])
+                    if tool == "read_config":
+                        self.assertEqual((data["content"], data["line_count"]), ("中文\n", 1))
+                    else:
+                        self.assertEqual(data["lines"], ["中文"])
+                        self.assertEqual((data["scanned_lines"], data["matched_lines"]), (1, 1))
 
     async def test_empty_config(self):
         self.prepare("read_config", stat=fixture("files", "stat", "rocky8"))

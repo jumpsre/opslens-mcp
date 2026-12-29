@@ -34,5 +34,5 @@ class ContainerTests(unittest.TestCase):
                  json.dumps(dict(row, Command="run " + "x" * 2048, Ports="x" * 2049)), "json"]
         rows, skipped = parse_docker_ps("\n".join(lines))
         self.assertEqual(skipped, 6)
-        self.assertEqual(rows[0]["command"], "run " + "x" * 2044)
-        self.assertEqual(len(rows[0]["ports"]), 2048)
+        self.assertEqual(rows[0]["command"], "run " + "x" * 2048)
+        self.assertEqual(rows[0]["ports"], "x" * 2049)

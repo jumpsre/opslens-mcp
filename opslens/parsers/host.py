@@ -108,7 +108,7 @@ def parse_timesync(text: str) -> bool:
     return value == "yes"
 
 
-def parse_addresses(text: str) -> list[dict[str, str | int]]:
+def parse_addresses(text: str, *, include_loopback: bool = False) -> list[dict[str, str | int]]:
     result = []
     for row in lines(text):
         parts = row.split()
@@ -124,7 +124,7 @@ def parse_addresses(text: str) -> list[dict[str, str | int]]:
         expected, limit = ("inet", 32) if version == 4 else ("inet6", 128)
         if family != expected or length > limit:
             raise ParseError("Invalid address family or prefix")
-        if interface != "lo":
+        if include_loopback or interface != "lo":
             result.append({"interface": interface, "family": f"ipv{version}",
                            "address": address, "prefix_len": length})
     return result

@@ -148,9 +148,9 @@ _SPECS = (
         "Read one configuration file on a host, with secrets redacted. The path must be inside the "
         "host's configured read_paths; files that typically hold only secrets (private keys, shadow, "
         "keystores, credential files) are always refused. Returns file metadata and up to 256 KiB of "
-        "text; truncated=true means the file is longer. content is null on restricted hosts and for "
-        "binary files. Values shown as [REDACTED] were removed by OpsLens, not by the file's author. Use "
-        "list_directory to discover file names first.",
+        "text; truncated=true means the file is longer. content is null on restricted hosts; binary or "
+        "undecodable files are refused with an UNSUPPORTED error. Values shown as [REDACTED] were "
+        "removed by OpsLens, not by the file's author. Use list_directory to discover file names first.",
         _host_schema(
             required=("path",),
             path={

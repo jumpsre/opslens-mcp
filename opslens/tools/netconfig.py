@@ -39,7 +39,8 @@ def _hosts(ctx: ToolContext, text: str) -> list[dict]:
 
 
 async def get_network_config(ctx: ToolContext) -> dict:
-    addresses = await _read(ctx, "host.addresses", "interfaces", host.parse_addresses)
+    addresses = await _read(ctx, "host.addresses", "interfaces",
+                            lambda text: host.parse_addresses(text, include_loopback=True))
     links = await _read(ctx, "net.links", "interfaces", netconfig.parse_links)
     # Older ip -o output can put the line separator immediately after the state.
     for link in (links or {}).values():

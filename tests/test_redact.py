@@ -41,6 +41,47 @@ class RedactTests(unittest.TestCase):
                            command=True)
         self.check(f"mysql -p'{SECRET} more'", f"mysql -p'{MASK}'", 1, command=True)
 
+    def test_normalized_keys(self) -> None:
+        for key in ("--api-key", "--access-key", "--private-key", "--auth", "-encrypt", "sessionid",
+                    "app.signature", "client.cookie", "--session-timeout", "x.Api.Key"):
+            with self.subTest(key=key):
+                self.check(f"{key}={SECRET}", f"{key}={MASK}", 1, command=True)
+        for prefix in ("--api-key ", "-token ", "X-Api-Key: ", "Cookie: session=", "Cookie: id="):
+            with self.subTest(prefix=prefix):
+                self.check(prefix + SECRET, prefix + MASK, 1)
+
+    def test_cookie_pairs(self) -> None:
+        self.check(f"Cookie: id={SECRET}; other={SECRET}\nport=80",
+                   f"Cookie: id={MASK}; other={MASK}\nport=80", 2)
+
+    def test_wrapped_clients(self) -> None:
+        for template in ("env X=1 mysql -p{}", "timeout 5 /usr/bin/mysql -p{}", "other mysql -p{}",
+                         '/bin/sh -c "mysql -p{}"', "mariadb-dump -p{} db"):
+            with self.subTest(template=template):
+                self.check(template.format(SECRET), template.format(MASK), 1, command=True)
+
+    def test_program_options(self) -> None:
+        for program in ("redis-cli", "sshpass", "mongo", "mongosh", "mongodump", "mongorestore",
+                        "mongoexport", "mongoimport"):
+            option = "-a" if program == "redis-cli" else "-p"
+            for space in ("", " "):
+                prefix = f"/bin/{program} -u demo {option}{space}"
+                with self.subTest(prefix=prefix):
+                    self.check(prefix + SECRET, prefix + MASK, 1, command=True)
+        for option in ("-u ", "-u", "--user ", "--user="):
+            prefix = f"curl {option}demo:"
+            with self.subTest(option=option):
+                self.check(prefix + SECRET, prefix + MASK, 1, command=True)
+        self.check(f'curl -u "demo:{SECRET} more"', f'curl -u "demo:{MASK}"', 1, command=True)
+
+    def test_option_exclusions(self) -> None:
+        for source in ("--author=alice", "app -p 8080", "curl -u demo", "curl --user=demo",
+                       "mysql -p db", "redis-cli -p 6379", "ssh -a demo", "mongo -u demo",
+                       "app --key=value", "app --enclave=1", "app --sign=1", "mysql -p db; ssh -p22"):
+            with self.subTest(source=source):
+                self.check(source, source, 0, command=True)
+        self.check("--session-timeout=30", f"--session-timeout={MASK}", 1, command=True)
+
     def test_text_formats(self) -> None:
         cases = {
             "properties": "\n".join(("app.db.password=VALUE", "port=80")),
@@ -87,7 +128,7 @@ class RedactTests(unittest.TestCase):
     def test_non_sensitive(self) -> None:
         for source in (
             "", "app --passive", "app --passive /tmp/file", "app --passive --port 443", "app --password",
-            "java -Xmx4g", "ssh -p2222", "mysql -P3306 -p", "other mysql -pExample",
+            "java -Xmx4g", "ssh -p2222", "mysql -P3306 -p", "other notmysql -pExample",
             "/opt/password/tools", "--path=/etc/passwd", "http://localhost:8080/path",
             "port=443", "password:\n  host: example", "a" * 100_000,
         ):

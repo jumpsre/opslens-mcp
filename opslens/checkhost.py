@@ -11,6 +11,9 @@ from opslens.executor import ExecResult, Transport, ssh_transport
 _PRIVILEGED = set(b"root wheel sudo admin docker disk lxd shadow".split())
 _SUDO_DIRS = {
     "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
+    "lslogins": ("/bin", "/usr/bin"),
+    "cvtsudoers": ("/bin", "/usr/bin"),
+    "sshd": ("/sbin", "/usr/sbin"),
     "find": ("/bin", "/usr/bin"),
     "docker": ("/bin", "/usr/bin", "/usr/local/bin"),
 }
@@ -24,6 +27,9 @@ _SUDO_CHECKS = (
     ("net.conn_sudo", "sudo-connections", "list_connections"),
     ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
     ("ctr.docker_sudo", "sudo-docker", "list_containers"),
+    ("acct.lslogins_sudo", "sudo-logins", "get_accounts"),
+    ("sudo.rules_sudo", "sudo-sudoers", "get_sudo_rules"),
+    ("ssh.effective_sudo", "sudo-sshd", "get_sshd_config"),
 )
 
 
@@ -98,12 +104,14 @@ def _denied(result: ExecResult) -> bool:
             and any(msg in result.stderr.lower() for msg in (b"a password is required", b"not allowed")))
 
 
-def _sudo_access(name: str, tool: str, result: ExecResult) -> Check:
+def _sudo_access(name: str, tool: str, program: str, result: ExecResult) -> Check:
     if _denied(result):
         return Check(name, "WARN", f"Sudo denied, {tool} will use reduced access")
-    if (name == "sudo-docker" and result.exit_code == 127
+    if (program in {"docker", "lslogins", "cvtsudoers", "sshd"}
+            and result.exit_code == 127
             and not (result.failure or result.timed_out or result.truncated)):
-        return Check(name, "PASS", "Docker not installed")
+        program = "Docker" if program == "docker" else program
+        return Check(name, "PASS", f"{program} not installed")
     if error := _error(result):
         return Check(name, "FAIL", error)
     return Check(name, "PASS", f"Sudo available for {tool}")
@@ -177,6 +185,6 @@ async def check_host(config: Config, host_id: str, transport: Transport = ssh_tr
     checks.append(_sudo_rules(await run("check.sudo_list"), host.sudo))
     if host.sudo:
         for key, name, tool in _SUDO_CHECKS:
-            checks.append(_sudo_access(name, tool, await run(key)))
+            checks.append(_sudo_access(name, tool, catalog.ENTRIES[key].argv[0], await run(key)))
     checks.append(_log_groups(groups))
     return checks

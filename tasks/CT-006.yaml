@@ -1,0 +1,28 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-006
+title: 契约 0.4.1：集群软件匹配规则收紧；cvtsudoers 别名键名更正
+owner: claude
+type: docs
+risk: low
+depends_on: []
+contracts: [contracts/python-api.md]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  M3 审核中用真实数据发现的两处契约文字问题（兼容修订）：
+  - 已知软件表中按命令行匹配的软件未限定进程名，真实进程表上产生误报；改为同时要求 comm。
+  - cvtsudoers 的命令别名键是 Command_Aliases，契约误写为 Cmnd_Aliases。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.4.1 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

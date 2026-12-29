@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import sys
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
@@ -116,3 +117,86 @@ class CliTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("get_host_facts", out)
         self.assertNotIn("EXAMPLE", out)
+
+    def seed_evidence(self):
+        self.enterContext(patch("opslens.cli.time.time", return_value=86400))
+        db = self.root / "audit.sqlite"
+        with closing(AuditStore(db, clock=lambda: 0)) as store:
+            for i, host in enumerate(("node", "node", "other", "node", "node")):
+                store.put_evidence(f"E-{i:012x}", str(i), host, "get_host_facts",
+                                   f"1970-01-01T00:0{i}:00Z", {"value": "例", "index": i},
+                                   1 if i == 4 else 2)
+        return db
+
+    def test_evidence_show_and_digest(self):
+        db = self.seed_evidence()
+        args = ("evidence", "show", "E-000000000001")
+        db.chmod(0o400)
+        code, out, err = self.invoke(*args)
+        self.assertEqual((code, err), (0, ""))
+        for value in ("digest: OK", "get_host_facts", "E-000000000001", "value"):
+            self.assertIn(value, out)
+        self.assertEqual(db.stat().st_mode & 0o777, 0o400)
+        code, out, err = self.invoke(*args, "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["payload"], {"value": "例", "index": 1})
+
+    def test_evidence_digest_mismatch(self):
+        db = self.seed_evidence()
+        args = ("evidence", "show", "E-000000000001")
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE evidence SET payload = '{}'")
+        code, out, _ = self.invoke(*args)
+        self.assertEqual(code, 1)
+        self.assertIn("digest: MISMATCH", out)
+        code, out, _ = self.invoke(*args, "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["digest"], "MISMATCH")
+
+    def test_corrupt_payload_and_export(self):
+        db = self.seed_evidence()
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("UPDATE evidence SET payload = 'invalid' WHERE request_id = '1'")
+        code, out, _ = self.invoke("evidence", "show", "E-000000000001")
+        self.assertEqual(code, 1)
+        self.assertIn("digest: MISMATCH", out)
+        self.assertNotIn("invalid", out)
+        target = self.root / "out.json"
+        self.assertEqual(self.invoke("evidence", "export", "--out", str(target))[0], 2)
+        self.assertFalse(target.exists())
+
+    def test_evidence_missing_expired_and_invalid(self):
+        target = self.root / "out.json"
+        export = ("evidence", "export", "--out", str(target))
+        show = ("evidence", "show")
+        self.assertEqual(self.invoke(*show, "E-ffffffffffff")[0], 1)
+        self.assertFalse((self.root / "audit.sqlite").exists())
+        self.seed_evidence()
+        for key in ("E-ffffffffffff", "E-000000000004"):
+            self.assertEqual(self.invoke(*show, key)[0], 1)
+            self.assertEqual(self.invoke(*export, "--ids", key)[0], 1)
+        for key in ("", "E-123", "E-FFFFFFFFFFFF", "E-000000000001\n"):
+            self.assertEqual(self.invoke(*show, key)[0], 2)
+            self.assertEqual(self.invoke(*export, "--ids", "E-000000000001," + key)[0], 2)
+        self.assertEqual(self.invoke(*export, "--since", "invalid")[0], 2)
+        self.assertFalse(target.exists())
+
+    def test_evidence_export_filters_and_exclusive_creation(self):
+        self.seed_evidence()
+        target = self.root / "out.json"
+        args = ("evidence", "export", "--out", str(target))
+        ids = ",".join(f"E-{i:012x}" for i in (0, 1, 2, 4))
+        code, _, err = self.invoke(*args, "--ids", ids, "--host", "node",
+                                   "--since", "1970-01-01T01:01:00+01:00")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        data = target.read_bytes()
+        row, = json.loads(data)
+        self.assertEqual(set(row), {"evidence_id", "request_id", "tool", "host_id",
+                                    "observed_at", "sha256", "payload"})
+        self.assertEqual(row["payload"], {"value": "例", "index": 1})
+        self.assertEqual(self.invoke(*args)[0], 2)
+        self.assertEqual(target.read_bytes(), data)
+        target.unlink()
+        self.assertEqual(self.invoke(*args)[0], 0)
+        self.assertEqual([r["request_id"] for r in json.loads(target.read_bytes())], list("0123"))

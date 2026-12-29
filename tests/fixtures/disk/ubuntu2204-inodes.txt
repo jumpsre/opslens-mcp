@@ -1,0 +1,4 @@
+Filesystem                Inodes  IUsed   IFree IUse% Mounted on
+/dev/vda2                2621440 262144 2359296   10% /
+tmpfs                     262144      1  262143    1% /dev/shm
+/dev/vdb1                      -      -      -     - /media/shared files

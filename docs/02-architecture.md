@@ -1,5 +1,7 @@
 # 02 · 总体架构与权限
 
+> **v0.1 设计，已被 [docs/spec/](spec/01-overview.md) 取代。** 本文描述的是每台目标机部署采集器的方案，其中的命令、文件和工具名在 v0.2 中多数已不存在，仅作参考。
+
 ```mermaid
 flowchart TB
     U["分析人员"] --> A["隔离 VM 内的 AI 与 Skills"]

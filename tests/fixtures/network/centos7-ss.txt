@@ -1,0 +1,2 @@
+tcp    LISTEN     0      128     192.0.2.1:80                 *:*      users:(("nginx",pid=2314,fd=6),("nginx",pid=2315,fd=6))
+tcp    LISTEN     0      128            :::22                :::*

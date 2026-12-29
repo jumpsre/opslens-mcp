@@ -1,0 +1,3 @@
+4755	root	root	59976	1704067200.0000000000	/usr/bin/passwd
+4755	example	example	1234	1704067201.1000000000	/opt/example tools/passwd
+2755	root	shadow	72312	1704067202.0000000000	/usr/bin/chage

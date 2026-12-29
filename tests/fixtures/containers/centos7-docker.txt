@@ -1,0 +1,1 @@
+{"Command":"\"/bin/worker --mode test\"","CreatedAt":"2025-01-01 10:20:30 +0000 UTC","ID":"1111111111111111111111111111111111111111111111111111111111111111","Image":"example.internal/worker:1","Labels":"","Mounts":"","Names":"worker-1","Networks":"bridge","Ports":"80/tcp","RunningFor":"2 days","Size":"0B","State":"running","Status":"Up 3 hours"}

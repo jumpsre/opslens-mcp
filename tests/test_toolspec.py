@@ -36,6 +36,16 @@ class ToolSpecTests(unittest.TestCase):
                         self.assertEqual(bool(validate_arguments(tool, args)), expected)
         self.assertEqual(covered, set(TOOL_SPECS))
 
+    def test_pattern_fields_reject_trailing_newline(self) -> None:
+        samples = {"host_id": "app-01", "label": "a=b", "unit": "nginx.service", "name": "java"}
+        for tool, spec in TOOL_SPECS.items():
+            properties = spec.input_schema["properties"]
+            args = {key: samples[key] for key, rule in properties.items() if "pattern" in rule}
+            self.assertEqual(validate_arguments(tool, args), [], tool)
+            for key, value in args.items():
+                with self.subTest(tool=tool, field=key):
+                    self.assertTrue(validate_arguments(tool, {**args, key: value + "\n"}))
+
     def test_limit_type_and_bounds(self) -> None:
         for limit in (1, 200):
             self.assertEqual(validate_arguments("list_processes", {"host_id": "a", "limit": limit}), [])

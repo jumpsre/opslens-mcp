@@ -153,7 +153,8 @@ def _validate(value: Any, schema: Mapping[str, Any], path: str) -> list[str]:
     if kind == "string":
         if not isinstance(value, str):
             return [f"{path}: expected string"]
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        # All frozen patterns are anchored. Python's $ alone also matches before a final newline.
+        if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
             return [f"{path}: does not match pattern"]
     if "enum" in schema and value not in schema["enum"]:
         return [f"{path}: invalid choice"]

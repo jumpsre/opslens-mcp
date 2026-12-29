@@ -52,6 +52,29 @@ class ControlDirTests(unittest.TestCase):
         self.assertEqual(cm.stat().st_mode & 0o777, 0o700)
         self.assertFalse(Path(longer).exists())
 
+    def test_symlinked_state_parent_keeps_short_path(self):
+        target = self.root / ("home" * 15)
+        target.mkdir()
+        link = self.root / "home"
+        link.symlink_to(target)
+        state = link / ".local" / "state"
+        cm = control_dir(replace(self.config, state_dir=str(state)))
+        self.assertEqual(cm, state / "cm")
+        self.assertEqual((target / ".local/state/cm").stat().st_mode & 0o777, 0o700)
+
+    def test_symlinked_runtime_checks_target_permissions(self):
+        target = self.root / ("run" * 20)
+        target.mkdir(mode=0o700)
+        link = self.root / "run"
+        link.symlink_to(target)
+        os.environ["XDG_RUNTIME_DIR"] = str(link)
+        cm = control_dir(self.config)
+        self.assertEqual(cm.parent, link / "opslens")
+        self.assertEqual(cm.stat().st_mode & 0o777, 0o700)
+        target.chmod(0o720)
+        with self.assertRaises(ConfigError):
+            control_dir(self.config)
+
     def test_runtime_length_limit(self):
         name = "r" * (49 - len(f"{self.root}//opslens/cm-00000000".encode()))
         for suffix in ("", "x"):

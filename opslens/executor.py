@@ -48,34 +48,22 @@ def wrap(argv: Sequence[str], sudo: bool, timeout_s: int) -> str:
 
 
 def _prepare_control_dir(base: Path, children: tuple[str, ...], *, runtime: bool) -> Path:
-    # O_NOFOLLOW protects only the last component of each open.
+    if not runtime:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Follow configured paths, then anchor private children to the opened directory.
     with ExitStack() as stack:
-        def open_dir(parent: int | None, name: str, *, create: bool, private: bool) -> int:
-            flags = os.O_DIRECTORY | os.O_NOFOLLOW
-            if not private:
-                flags |= getattr(os, "O_PATH", 0)
-            try:
-                fd = os.open(name, flags, dir_fd=parent)
-            except FileNotFoundError:
-                if not create:
-                    raise
-                with suppress(FileExistsError):
-                    os.mkdir(name, 0o700, dir_fd=parent)
-                fd = os.open(name, flags, dir_fd=parent)
-            stack.callback(os.close, fd)
-            if private:
-                os.fchmod(fd, 0o700)
-            return fd
-
-        parent = None
-        for part in base.parts:
-            parent = open_dir(parent, part, create=not runtime, private=False)
+        parent = os.open(base, os.O_DIRECTORY | getattr(os, "O_PATH", 0))
+        stack.callback(os.close, parent)
         if runtime:
             info = os.fstat(parent)
             if info.st_uid != os.getuid() or info.st_mode & 0o022:
                 raise ConfigError(_LONG_STATE_DIR)
         for part in children:
-            parent = open_dir(parent, part, create=True, private=True)
+            with suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=parent)
+            parent = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, parent)
+            os.fchmod(parent, 0o700)
     return base.joinpath(*children)
 
 

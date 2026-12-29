@@ -34,7 +34,6 @@ _FACTS = (
     ("host.nproc", "cpu_count", host.parse_nproc),
     ("host.meminfo", "mem_total_kib", host.parse_meminfo),
     ("host.virt", "virtualization", host.parse_virt),
-    ("host.timesync", "time_synchronized", host.parse_timesync),
     ("host.addresses", "addresses", host.parse_addresses),
 )
 
@@ -63,10 +62,29 @@ def _redact(ctx: ToolContext, value: Any) -> Any:
     return value
 
 
+async def _time_synchronized(ctx: ToolContext) -> bool | None:
+    chrony = await ctx.run("host.timesync_chrony")
+    files = await ctx.run("host.timesync_files")
+    synced = None
+    for result, parse, valid_codes in (
+        (chrony, host.parse_timesync_chrony, (0,)),
+        (files, host.parse_timesync_files, (0, 1)),
+    ):
+        if ctx.timed_out(result):
+            ctx.gap("TIMEOUT", "Host fact unavailable.", "time_synchronized")
+        elif result.truncated:
+            ctx.gap("TRUNCATED", "Host fact unavailable.", "time_synchronized")
+        elif synced is None and result.exit_code in valid_codes:
+            synced = parse(result.stdout.decode(errors="replace"))
+    if synced is None:
+        ctx.gap("UNSUPPORTED", "Host fact unavailable.", "time_synchronized")
+    return synced
+
+
 async def get_host_facts(ctx: ToolContext) -> dict:
     data: dict[str, Any] = {
         "os": dict.fromkeys(("id", "version", "pretty_name")),
-        "virtualization": None, "time_synchronized": None, "addresses": [],
+        "virtualization": None, "addresses": [],
     }
     for entry, field, parse in _FACTS:
         result = await ctx.run(entry)
@@ -87,8 +105,10 @@ async def get_host_facts(ctx: ToolContext) -> dict:
         else:
             data[field] = value
 
+    denied = len(ctx.gaps) == len(_FACTS) and all(g["code"] == "PERMISSION_DENIED" for g in ctx.gaps)
+    data["time_synchronized"] = await _time_synchronized(ctx)
     if not {"hostname", "kernel", "arch", "uptime_s", "cpu_count", "mem_total_kib"} <= data.keys():
-        if len(ctx.gaps) == len(_FACTS) and all(g["code"] == "PERMISSION_DENIED" for g in ctx.gaps):
+        if denied:
             raise ToolError("PERMISSION_DENIED")
         raise ToolError("UNSUPPORTED")
     return data

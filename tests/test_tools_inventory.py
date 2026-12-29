@@ -28,10 +28,11 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.gateway.close)
         self.calls = []
         self.outputs = {}
-        fixtures = Path(__file__).parent / "fixtures" / "host"
-        for path in sorted(fixtures.glob("rocky8-*.txt")):
+        self.fixtures = Path(__file__).parent / "fixtures" / "host"
+        for path in sorted(self.fixtures.glob("rocky8-*.txt")):
             name = "host." + path.stem.removeprefix("rocky8-")
-            self.outputs[name] = ExecResult(0, path.read_bytes(), b"EXAMPLE", False, False, None)
+            code = 1 if name == "host.timesync_files" else 0
+            self.outputs[name] = ExecResult(code, path.read_bytes(), b"EXAMPLE", False, False, None)
 
     async def transport(self, host, argv, *, sudo, timeout_s, max_bytes, config):
         name = next(key for key in self.outputs if catalog.render(key) == tuple(argv))
@@ -88,19 +89,54 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["data"]["virtualization"], "vmware")
         self.assertTrue(result["data"]["time_synchronized"])
         self.assertEqual(len(result["data"]["addresses"]), 2)
-        self.assertEqual(len(self.calls), 9)
+        self.assertEqual(len(self.calls), 10)
         self.assertCountEqual(self.calls, self.outputs)
         commands = json.loads(self.gateway.audit.list_events()[-1]["commands"])
         self.assertEqual([c["entry"] for c in commands], self.calls)
         for cmd in commands:
             self.assertGreaterEqual(cmd["duration_ms"], 0)
             self.assertFalse(cmd["sudo"])
-            self.assertEqual(cmd["exit_code"], 0)
+            self.assertEqual(cmd["exit_code"], self.outputs[cmd["entry"]].exit_code)
             self.assertEqual(cmd["bytes_out"], len(self.outputs[cmd["entry"]].stdout))
 
-    async def test_physical_and_old_timesync(self):
+    async def test_timesync_sources(self):
+        files = "host.timesync_files"
+        chrony = "host.timesync_chrony"
+        synced = (self.fixtures / "ubuntu2204-timesync_files.txt").read_bytes()
+        directory = (self.fixtures / "unsynced-timesync_files.txt").read_bytes()
+        normal = self.outputs[chrony].stdout
+        unsynced = (self.fixtures / "unsynced-timesync_chrony.txt").read_bytes()
+        unavailable = (self.fixtures / "unavailable-timesync_chrony.txt").read_bytes()
+        cases = [
+            (0, synced, 127, b"", True, []),
+            (1, directory, 127, b"", False, []),
+            (1, b"", 0, normal, True, []),
+            (1, b"", 0, unsynced, False, []),
+            (1, b"", 1, unavailable, None, ["UNSUPPORTED"]),
+            (1, directory, 0, normal, True, []),
+            (0, synced, 0, unsynced, False, []),
+            (1, directory, 1, normal, False, []),
+            (0, synced, 1, unavailable, True, []),
+            (0, synced, 0, b"Stratum : 3", True, []),
+            (1, directory, 124, normal, False, ["TIMEOUT"]),
+            (137, synced, 0, unsynced, False, ["TIMEOUT"]),
+            (124, directory, 127, b"", None, ["TIMEOUT", "UNSUPPORTED"]),
+        ]
+        for fc, paths, cc, tracking, expected, gaps in cases:
+            with self.subTest(files=fc, chrony=cc, expected=expected):
+                self.calls.clear()
+                self.outputs[files] = replace(self.outputs[files], exit_code=fc, stdout=paths,
+                                              stderr=b"cannot statx" if fc == 1 else b"")
+                self.outputs[chrony] = replace(self.outputs[chrony], exit_code=cc, stdout=tracking)
+                result = await self.success()
+                self.assertCountEqual(self.calls, self.outputs)
+                self.assertIs(result["data"]["time_synchronized"], expected)
+                self.assertCountEqual([(g["field"], g["code"]) for g in result["gaps"]],
+                                      [("time_synchronized", code) for code in gaps])
+
+    async def test_physical_and_no_timesync(self):
         self.outputs["host.virt"] = ExecResult(1, b"none\n", b"", False, False, None)
-        self.outputs["host.timesync"] = ExecResult(1, b"", b"EXAMPLE", False, False, None)
+        self.outputs["host.timesync_chrony"] = ExecResult(127, b"", b"EXAMPLE", False, False, None)
         result = await self.success()
         self.assertIsNone(result["data"]["virtualization"])
         self.assertIsNone(result["data"]["time_synchronized"])
@@ -109,7 +145,7 @@ class InventoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_optional_failures(self):
         self.outputs["host.virt"] = replace(self.outputs["host.virt"], exit_code=127)
-        self.outputs["host.timesync"] = replace(self.outputs["host.timesync"], exit_code=124)
+        self.outputs["host.timesync_files"] = replace(self.outputs["host.timesync_files"], exit_code=124)
         self.outputs["host.os_release"] = replace(self.outputs["host.os_release"], stdout=b"invalid")
         self.outputs["host.addresses"] = replace(self.outputs["host.addresses"], truncated=True)
         result = await self.success()

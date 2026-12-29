@@ -166,6 +166,7 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 
 | 现象 | 原因与处理 |
 |---|---|
+| 启动时报 `state_dir is too long for SSH ControlPath` | SSH 连接复用的套接字路径有长度上限。`state_dir` 加上 `/cm` 超过 49 字节时，OpsLens 改用 `$XDG_RUNTIME_DIR/opslens/` 下的目录；该环境变量未设置或目录不安全时就会报这个错误。把 `state_dir` 改短（例如 `~/.local/state/opslens`），或在启动 `opslens serve` 的环境里提供 `XDG_RUNTIME_DIR` |
 | `Unsafe config file permissions` | 配置文件可被组或其他用户写入。`chmod 0600` |
 | 工具返回 `UNAVAILABLE`，`reason` 为 `host_key` | 主机指纹未登记或已变化。按 [onboarding.md](onboarding.md#四在工作站上登记主机指纹) 重新核对登记，不要绕过 |
 | `UNAVAILABLE`，`reason` 为 `auth` | 公钥未下发、账户被锁或私钥路径不对 |
@@ -173,7 +174,7 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 | 工具返回 `DENIED` | 主机不在配置中、该主机未启用这组工具（`tool_groups`），或敏感级别不允许 |
 | `read_config`、`read_log`、`list_directory` 返回 `DENIED` | 路径不在该主机的 `read_paths`/`log_paths` 内，或文件属于密钥类（私钥、`*.key`、名字带 `secret` 等），或是指向放行目录之外的符号链接。前者在配置里放行目录即可；后两者是有意拒绝 |
 | 文件工具返回 `PERMISSION_DENIED` | 路径已放行，但只读账户本身没有读权限。由管理员把账户加入相应的组，或调整目录的组权限 |
-| `read_journal` 返回 `PERMISSION_DENIED` | 只读账户不在 `systemd-journal` 组。见 [onboarding.md](onboarding.md) 第二步 |
+| `read_journal` 返回 `PERMISSION_DENIED` | 只读账户既不在 `systemd-journal` 组也不在 `adm` 组。见 [onboarding.md](onboarding.md) 第二步 |
 | 文件工具返回 `UNSUPPORTED`，原因 `binary_file` | 文件含二进制内容或是压缩文件（如轮转后的 `.gz` 日志），不支持读取 |
 | `list_containers` 返回 `UNSUPPORTED` | 主机没装 Docker，或 Docker 版本太旧不支持 `--format json`。不代表主机上没有容器（可能用的是其他运行时） |
 | `list_connections` 的 `attribution` 不是 `full` | 没有对应的 sudo 规则，连接归属不到进程 |

@@ -1,0 +1,87 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-046
+title: 工具：get_firewall_status、list_privileged_files、get_pending_updates
+owner: codex
+type: api
+skills:
+- api-implementation
+- backend-testing
+risk: low
+depends_on:
+- BE-040
+- BE-041
+- BE-043
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/schemas/tools/get_firewall_status.json
+- contracts/schemas/tools/list_privileged_files.json
+- contracts/schemas/tools/get_pending_updates.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/firewall.py、privfiles.py、updates.py 中的三个工具。
+
+  处理器约定见 opslens/tools/__init__.py 与现有工具模块（先读 opslens/tools/network.py、connections.py、files.py、containers.py），
+  复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助。命令、退路与各类失败的处理见 contracts/catalog.md M3 命令表的"说明"列；
+  判定规则见 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则"；敏感级别行为见 docs/spec/09-api-contracts.md "敏感级别对 M3 工具的影响"（用 ctx.withheld）；
+  错误原因见 contracts/errors.md "原因"表（ToolError(code, reason)）。sudo 条目的"首选 sudo、被拒或 sudo=false 时退路"模式与 list_listeners 相同。
+  返回给模型的全部字符串经 ctx.redact_text（命令行经 ctx.redact_cmdline）。
+  测试：注入假 Transport（按 argv 返回 tests/fixtures 样例）；每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  主机 sudo=false 时断言没有发出任何 sudo 命令。
+
+  get_firewall_status：fw.active 与 fw.enabled 在有单元未激活/未启用时以非零退出，属正常，只要输出恰为五行就使用。
+    fw.active 无可用输出 → 错误 UNSUPPORTED；fw.enabled 失败 → 各 enabled 为 None 并记缺口。
+  list_privileged_files：priv.setid 与 priv.world_writable（目录不存在或个别子目录无权限导致的非零退出属正常，有输出就使用）。
+    超时或被截断时使用已取得的完整行并记 TIMEOUT 或 TRUNCATED 缺口；两条都完全没有输出且失败 → 错误。
+    两个列表各自按 path 排序、最多 1000 条（超出记 TRUNCATED），*_count 为截断前数量；跳过的畸形行记 PARSE_FAILED。
+  get_pending_updates：upd.apt 不存在（127）→ 错误 UNSUPPORTED，reason 为 package_manager_unsupported。
+    包按 (security 在前, name) 排序，最多 500 条（超出记 TRUNCATED）；total_count、security_count 为截断前数量。
+    upd.apt_cache → cache_age_hours（时钟可注入；失败为 None 并记缺口）。upd.reboot：退出码 0 为 True，2（不存在）为 False，其他为 None 并记缺口。
+acceptance:
+- 三个工具的成功结果通过 check_result
+- 防火墙：非零退出但五行输出时正常使用
+- 特权文件：超时/截断时返回部分结果并有缺口；计数为截断前数量
+- 更新：非 apt 主机返回 UNSUPPORTED/package_manager_unsupported；缓存年龄用注入时钟计算
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/firewall.py
+  - opslens/tools/privfiles.py
+  - opslens/tools/updates.py
+  - tests/test_tools_firewall.py
+  - tests/test_tools_privfiles.py
+  - tests/test_tools_updates.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-firewall
+    run: python3 -m unittest discover -s tests -p "test_tools_firewall*.py" -v
+    timeout_sec: 300
+  - name: tools-privfiles
+    run: python3 -m unittest discover -s tests -p "test_tools_privfiles*.py" -v
+    timeout_sec: 300
+  - name: tools-updates
+    run: python3 -m unittest discover -s tests -p "test_tools_updates*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

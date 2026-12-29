@@ -1,0 +1,91 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-047
+title: 工具：get_cluster_evidence、summarize_access_log
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-040
+- BE-041
+- BE-044
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/schemas/tools/get_cluster_evidence.json
+- contracts/schemas/tools/summarize_access_log.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/cluster.py（get_cluster_evidence）与 opslens/tools/accesslog.py（summarize_access_log）。
+
+  处理器约定见 opslens/tools/__init__.py 与现有工具模块（先读 opslens/tools/network.py、connections.py、files.py、containers.py），
+  复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助。命令、退路与各类失败的处理见 contracts/catalog.md M3 命令表的"说明"列；
+  判定规则见 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则"；敏感级别行为见 docs/spec/09-api-contracts.md "敏感级别对 M3 工具的影响"（用 ctx.withheld）；
+  错误原因见 contracts/errors.md "原因"表（ToolError(code, reason)）。sudo 条目的"首选 sudo、被拒或 sudo=false 时退路"模式与 list_listeners 相同。
+  返回给模型的全部字符串经 ctx.redact_text（命令行经 ctx.redact_cmdline）。
+  测试：注入假 Transport（按 argv 返回 tests/fixtures 样例）；每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  主机 sudo=false 时断言没有发出任何 sudo 命令。
+
+  get_cluster_evidence：不引入新命令，复用现有条目与其在其他工具中的用法：
+    进程（proc.list / proc.list_nounit + proc.comm，同 list_processes）、监听（net.listen_sudo / net.listen，同 list_listeners）、
+    连接（net.conn_sudo / net.conn，同 list_connections）、地址（host.addresses 的原始文本交给 parsers.cluster.parse_secondary_addresses）。
+    尽量复用那些工具模块里的采集逻辑而不是复制；如需把其中的内部函数提出来共用，只能在本任务允许的文件内做包装，不要改动其他工具模块的行为。
+    进程采集失败 → 整个调用失败。监听或连接采集失败 → 相应字段为空并记缺口，其余照常。
+    peer_attribution：监听与连接都经 sudo 条目成功取得 → full；否则按是否有任何 pid 归属分为 partial 或 none，并记 PERMISSION_DENIED
+    （field 为 "components[].peers"）。
+    parsers.cluster.build_components 的 cmdline_redactor 传 ctx.redact_cmdline；主机为 restricted（"hints" 在 ctx.withheld 中）时 include_hints=False
+    并记 WITHHELD_BY_POLICY。组件按 name 排序，最多 100 个。
+  summarize_access_log：路径检查、解析链接、stat、读取、字节级去除不完整首行、解码，全部复用 opslens/tools/files.py 中 read_log 所用的内部流程
+    （pathpolicy 的工具名传 "summarize_access_log"；如该流程是 files.py 的私有函数，可以从该模块导入使用，不要复制一份）。
+    得到文本后调用 parsers.accesslog.summarize(text, top 默认 10, redactor=ctx.redact_text)。FormatUnsupported → 错误 UNSUPPORTED，
+    reason 为 log_format_unsupported。truncated 的判定与 read_log 相同。**返回值中不得包含任何原始日志行。**
+    restricted 与 metadata_only 主机由网关策略直接拒绝。
+acceptance:
+- 两个工具的成功结果通过 check_result
+- 集群：sudo 成功为 full；无 sudo 为 partial/none 且有缺口；restricted 的 hints 为空；sudo=false 时不发出 sudo 命令
+- 访问日志：路径策略的拒绝分支与 read_log 行为一致（范围外与密钥文件零远程命令、符号链接逃逸只执行 realpath）；格式不识别返回 UNSUPPORTED/log_format_unsupported
+- 访问日志结果中不出现任何完整的原始日志行与查询串（测试用带合成口令的查询串断言）
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/cluster.py
+  - opslens/tools/accesslog.py
+  - tests/test_tools_cluster.py
+  - tests/test_tools_accesslog.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-cluster
+    run: python3 -m unittest discover -s tests -p "test_tools_cluster*.py" -v
+    timeout_sec: 300
+  - name: tools-accesslog
+    run: python3 -m unittest discover -s tests -p "test_tools_accesslog*.py" -v
+    timeout_sec: 300
+  - name: tools-files
+    run: python3 -m unittest discover -s tests -p "test_tools_files*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

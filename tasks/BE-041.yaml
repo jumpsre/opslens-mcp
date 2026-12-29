@@ -1,0 +1,77 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-041
+title: 策略、路径策略、网关与审计：M3 扩展
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-040
+contracts:
+- contracts/errors.md
+- contracts/python-api.md
+- contracts/catalog.md
+- contracts/tools.json
+context_files:
+- docs/spec/09-api-contracts.md
+- docs/spec/11-data-persistence.md
+description: |
+  1. opslens/policy.py：tool_allowed、withhold_fields 扩展到 8 个 M3 工具，逐格对应 docs/spec/09-api-contracts.md "敏感级别对 M3 工具的影响"
+     （metadata_only 只允许 get_firewall_status、get_pending_updates；restricted 不允许 summarize_access_log，get_cluster_evidence 隐去 hints）。
+     M1、M2 的矩阵不变。
+  2. opslens/pathpolicy.py：check 接受 tool="summarize_access_log"，规则与 read_log 完全相同（log_paths、拒绝清单）。
+  3. opslens/gateway.py：_error 的原因白名单增加 contracts/errors.md 新增的三行
+     （UNSUPPORTED/package_manager_unsupported、UNSUPPORTED/log_format_unsupported、PERMISSION_DENIED/sudo_rule）。
+  4. opslens/audit.py：新增只读方法 get_evidence(evidence_id) -> dict | None 与
+     list_evidence(since=None, host_id=None, ids=None, limit=10000) -> list[dict]（签名见 contracts/python-api.md "0.4.0 新增"的 opslens.audit）。
+     只返回未过期的行；每行含 evidence_id、request_id、host_id、tool、observed_at、sha256、payload（解析为 dict）。since 接受 Unix 时间或 ISO 8601。
+acceptance:
+- 三个里程碑的敏感级别矩阵与 09 文档三张表逐格一致（测试逐格断言）
+- summarize_access_log 的路径判定与 read_log 一致（同一组用例对两个工具名都跑）
+- errors.md 原因表每一行都有测试
+- get_evidence/list_evidence：存在、不存在、已过期、按主机与时间过滤、按 id 列表过滤
+- 既有测试全部通过
+scope:
+  allow:
+  - opslens/policy.py
+  - opslens/pathpolicy.py
+  - opslens/gateway.py
+  - opslens/audit.py
+  - tests/test_policy.py
+  - tests/test_pathpolicy.py
+  - tests/test_gateway.py
+  - tests/test_audit.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: policy
+    run: python3 -m unittest discover -s tests -p "test_policy*.py" -v
+    timeout_sec: 300
+  - name: pathpolicy
+    run: python3 -m unittest discover -s tests -p "test_pathpolicy*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: audit
+    run: python3 -m unittest discover -s tests -p "test_audit*.py" -v
+    timeout_sec: 300
+  - name: tools
+    run: python3 -m unittest discover -s tests -p "test_tools_*.py" -v
+    timeout_sec: 600
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

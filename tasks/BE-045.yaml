@@ -1,0 +1,91 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-045
+title: 工具：get_accounts、get_sudo_rules、get_sshd_config
+owner: codex
+type: security
+skills:
+- security-check
+- api-implementation
+- backend-testing
+risk: medium
+depends_on:
+- BE-040
+- BE-041
+- BE-042
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/schemas/tools/get_accounts.json
+- contracts/schemas/tools/get_sudo_rules.json
+- contracts/schemas/tools/get_sshd_config.json
+- contracts/examples/get_accounts.nosudo.valid.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/accounts.py（get_accounts）、sudoers.py（get_sudo_rules）、sshd.py（get_sshd_config）。
+
+  处理器约定见 opslens/tools/__init__.py 与现有工具模块（先读 opslens/tools/network.py、connections.py、files.py、containers.py），
+  复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助。命令、退路与各类失败的处理见 contracts/catalog.md M3 命令表的"说明"列；
+  判定规则见 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则"；敏感级别行为见 docs/spec/09-api-contracts.md "敏感级别对 M3 工具的影响"（用 ctx.withheld）；
+  错误原因见 contracts/errors.md "原因"表（ToolError(code, reason)）。sudo 条目的"首选 sudo、被拒或 sudo=false 时退路"模式与 list_listeners 相同。
+  返回给模型的全部字符串经 ctx.redact_text（命令行经 ctx.redact_cmdline）。
+  测试：注入假 Transport（按 argv 返回 tests/fixtures 样例）；每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  主机 sudo=false 时断言没有发出任何 sudo 命令。
+
+  get_accounts：acct.passwd（失败则整个调用失败）、acct.group（失败时 privileged_groups 只含主组关系并记缺口）。
+    **acct.lslogins_sudo 只能经 sudo 执行**：主机 sudo=false 或被拒 → 不得以普通权限执行该命令（非 root 的输出有误导性），
+    口令字段为 None、password_status_available=False，记 PERMISSION_DENIED 缺口（field 为 "accounts[].password_empty"，detail 同契约示例）；
+    程序不存在（127）→ 同样处理但缺口码为 UNSUPPORTED。超过 2000 个账户截断并记 TRUNCATED，total_count 为真实数量。
+  get_sudo_rules：sudo.rules_sudo。主机 sudo=false 或被拒 → 错误 PERMISSION_DENIED，reason 为 sudo_rule；程序不存在 → UNSUPPORTED；
+    解析失败 → UNSUPPORTED。规则超过 500 条、单条命令超过 200 个或单个命令超过 500 字符时截断并记 TRUNCATED；total_count 为截断前的规则数；
+    摘要两个列表基于全部规则。
+  get_sshd_config：主机 sudo=true 先 ssh.effective_sudo（source=effective）；被拒或 sudo=false → ssh.config_file（source=file），
+    并记缺口 UNSUPPORTED（field 为 settings，detail 说明未解析默认值与 Include 文件）；配置文件也读不到 → 错误 PERMISSION_DENIED，reason 为 file_mode。
+    sshd -T 以非零退出（配置有误）时：有可解析输出则使用并记 PARSE_FAILED，否则退到配置文件。
+acceptance:
+- 三个工具的成功结果通过 check_result；无 sudo 的 get_accounts 与 contracts/examples/get_accounts.nosudo.valid.json 形态一致
+- sudo=false 或被拒时没有以普通权限执行 lslogins（断言假 Transport 收到的调用）
+- get_sudo_rules 无 sudo 返回 PERMISSION_DENIED/sudo_rule
+- get_sshd_config 三条路径：生效配置、配置文件（带缺口）、都读不到
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/accounts.py
+  - opslens/tools/sudoers.py
+  - opslens/tools/sshd.py
+  - tests/test_tools_accounts.py
+  - tests/test_tools_sudoers.py
+  - tests/test_tools_sshd.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-accounts
+    run: python3 -m unittest discover -s tests -p "test_tools_accounts*.py" -v
+    timeout_sec: 300
+  - name: tools-sudoers
+    run: python3 -m unittest discover -s tests -p "test_tools_sudoers*.py" -v
+    timeout_sec: 300
+  - name: tools-sshd
+    run: python3 -m unittest discover -s tests -p "test_tools_sshd*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

@@ -1,0 +1,84 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-043
+title: 解析器：特权文件、待装更新、防火墙状态
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on: []
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+- contracts/schemas/tools/list_privileged_files.json
+- contracts/schemas/tools/get_pending_updates.json
+- contracts/schemas/tools/get_firewall_status.json
+context_files: []
+description: |
+  实现 opslens/parsers/privfiles.py、updates.py、firewall.py，解析 M3 命令表中 priv.setid、priv.world_writable、upd.apt、upd.apt_cache、upd.reboot、
+  fw.active、fw.enabled 的输出。
+
+  通用要求（与已有解析器一致，先读 opslens/parsers/ 下现有模块）：
+  - 纯函数，输入命令 stdout 文本，输出普通 dict/list，字段名与对应 contracts/schemas/tools/*.json 一致。不做 I/O。
+  - 只抛包级 opslens.parsers.ParseError（或其子类）；对空串、截断行、多余列等畸形输入不得抛其他异常。
+  - 列表类解析对个别畸形行"跳过并计数"，返回 (结果, 跳过行数)；一行都解析不出且输入非空时才抛 ParseError。不要按固定列宽切片。
+  - 判定规则逐条按 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则" 实现；规则中的集合与表格（高权限组、sshd 键、常见 set-uid 程序、已知软件表、命令行线索）作为模块常量，
+    内容与契约逐项一致，测试对常量做断言以防漂移。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 rocky8（或 rhel9）与 ubuntu2204 两种真实格式差异；
+    主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）。不得包含真实口令哈希或真实密钥（/etc/passwd 样例第二列为 x）。
+  - 测试用 contracts/validate.py 的 validate 对解析结果做模式校验。
+
+  privfiles.py：
+  - parse_setid：制表符分隔 (权限八进制, 属主, 属组, 大小, %T@ 时间戳, 路径) → (条目, 跳过数)，条目含 path、mode（4 位）、owner、group、size_bytes、
+    mtime（RFC 3339 UTC，Z 结尾）、setuid、setgid、common（按契约的集合与"属主为 root"判定）。
+  - parse_world_writable：(类型字母, 权限, 属主, 属组, 路径) → (条目, 跳过数)，type 为 file、directory、other。
+  updates.py：
+  - parse_apt_simulation：取 "Inst " 开头的行，按契约的格式解析 name、current（可缺）、candidate、security；其他行忽略 → (包列表, 跳过数)。
+    输出中没有任何 "Inst" 行且有 "0 upgraded" 汇总行是合法的空结果。
+  - cache_age_hours(stamp_text, now) → float | None。
+  firewall.py：
+  - parse_states(active_text, enabled_text | None) → 契约中的 services 列表（固定顺序 firewalld、ufw、nftables、iptables、ip6tables，按行对应）与 any_active。
+    行数与单元数不符时抛 ParseError；enabled_text 为 None 时各 enabled 为 None。
+acceptance:
+- 三个解析器对样例的输出通过对应契约模式
+- common 判定：集合内且属主 root 为真；同名但属主非 root 为假；集合常量有断言
+- apt：有更新、无更新、新装依赖（无当前版本）、安全源识别（Ubuntu 的 -security 与 Debian 的 Debian-Security）
+- 防火墙：五个单元的各种状态组合；行数不符报错
+- 畸形输入只抛 ParseError
+scope:
+  allow:
+  - opslens/parsers/privfiles.py
+  - opslens/parsers/updates.py
+  - opslens/parsers/firewall.py
+  - tests/test_parsers_privfiles.py
+  - tests/test_parsers_updates.py
+  - tests/test_parsers_firewall.py
+  - tests/fixtures/privfiles/**
+  - tests/fixtures/updates/**
+  - tests/fixtures/firewall/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-privfiles
+    run: python3 -m unittest discover -s tests -p "test_parsers_privfiles*.py" -v
+    timeout_sec: 300
+  - name: parsers-updates
+    run: python3 -m unittest discover -s tests -p "test_parsers_updates*.py" -v
+    timeout_sec: 300
+  - name: parsers-firewall
+    run: python3 -m unittest discover -s tests -p "test_parsers_firewall*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

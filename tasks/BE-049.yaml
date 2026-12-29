@@ -1,0 +1,43 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-049
+title: 集群软件匹配表与契约 0.4.1 对齐
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: low
+depends_on: []
+contracts: [contracts/python-api.md]
+context_files: []
+description: |
+  契约 0.4.1 修订了 contracts/python-api.md "集群取证"一节的已知软件表：按命令行匹配的软件现在在表中写明了进程名条件
+  （kafka、rocketmq、zookeeper、nacos、elasticsearch 要求 comm 为 java；patroni 要求 comm 为 patroni 或以 python 开头）。
+  opslens/parsers/cluster.py 的行为在 BE-044 中已按此收紧，但它把"收紧"实现为独立于契约表的附加常量，并保留了与旧契约文字逐行比对的断言，
+  因此 tests/test_parsers_cluster.py 中"已知软件表与契约原文一致"的测试现在失败。
+  请把 KNOWN_SOFTWARE 的表示改为直接表达 0.4.1 的规则（comm 条件与命令行条件合在同一条规则里），去掉为兼容旧文字而设的附加常量，
+  并让"与契约原文一致"的测试按 0.4.1 的表格通过。匹配行为不变：现有的正反例测试必须继续通过。
+acceptance:
+  - tests/test_parsers_cluster.py 全部通过，含与 contracts/python-api.md 已知软件表逐行比对的断言
+  - 匹配行为与 BE-044 第二轮一致（非 java 进程的命令行含类名不匹配；java 进程匹配）
+scope:
+  allow:
+    - opslens/parsers/cluster.py
+    - tests/test_parsers_cluster.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: parsers-cluster
+      run: python3 -m unittest discover -s tests -p "test_parsers_cluster*.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

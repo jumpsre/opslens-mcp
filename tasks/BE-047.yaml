@@ -12,6 +12,7 @@ depends_on:
 - BE-040
 - BE-041
 - BE-044
+- BE-049
 contracts:
 - contracts/catalog.md
 - contracts/errors.md

@@ -11,6 +11,7 @@ depends_on:
 - BE-046
 - BE-047
 - BE-048
+- BE-049
 contracts:
 - contracts/validate.py
 - contracts/tools.json

@@ -26,8 +26,10 @@ class FakeTransport:
     def __init__(self) -> None:
         template = Path(__file__).resolve().parents[1] / "deploy" / "sudoers.d" / "opslens-ro"
         lines = template.read_text(encoding="utf-8").splitlines()
-        grants = [line.partition("=")[2] for line in lines if line.startswith("opslens-ro ALL=")]
-        wrapped = "\n    ".join(grants).replace(", ", ",\n        ")
+        aliases = {line.split()[1]: line.split(" = ")[1] for line in lines if line.startswith("Cmnd_Alias ")}
+        rule = next(line for line in lines if line.startswith("opslens-ro ALL="))
+        names = rule.partition("=")[2].removeprefix(sudo_rule("")).strip().split(", ")
+        wrapped = sudo_rule(", ".join(aliases[name] for name in names)).replace(", ", ",\n        ")
         self.responses = {
             "host.uname": result("Linux EXAMPLE"),
             "check.passwd": result("reader:x:123:123::/home/reader:/bin/bash\n"),
@@ -42,6 +44,9 @@ class FakeTransport:
             "net.conn_sudo": result("EXAMPLE"),
             "cron.users_sudo": result("EXAMPLE"),
             "ctr.docker_sudo": result("EXAMPLE"),
+            "acct.lslogins_sudo": result("EXAMPLE"),
+            "sudo.rules_sudo": result("EXAMPLE"),
+            "ssh.effective_sudo": result("EXAMPLE"),
         }
         params = {"check.passwd": {"user": "reader"}, "check.home": {"home": "/home/reader"}}
         self.ids = {catalog.render(key, **params.get(key, {})): key for key in self.responses}
@@ -62,8 +67,9 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         checks = await check_host(config, "node", fake)
         self.assertEqual([item.name for item in checks],
                          ["connect", "account", "groups", "home", "sudo-rules", "sudo-listeners",
-                          "sudo-connections", "sudo-crontabs", "sudo-docker", "log-groups"])
-        self.assertEqual([item.status for item in checks], ["PASS"] * 10)
+                          "sudo-connections", "sudo-crontabs", "sudo-docker", "sudo-logins",
+                          "sudo-sudoers", "sudo-sshd", "log-groups"])
+        self.assertEqual([item.status for item in checks], ["PASS"] * 13)
         self.assertNotIn("EXAMPLE", repr(checks))
         self.assertEqual([call[0] for call in fake.calls], list(fake.responses))
         for key, host, kwargs in fake.calls:
@@ -71,6 +77,18 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(host, config.hosts["node"])
             self.assertEqual(kwargs, dict(config=config, sudo=entry.sudo, timeout_s=entry.timeout_s,
                                           max_bytes=entry.max_bytes))
+
+    async def test_expanded_single_rule(self):
+        fake = FakeTransport()
+        listing = fake.responses["check.sudo_list"].stdout.decode().replace(",\n        ", ", ")
+        header = sudo_rule("")
+        self.assertEqual(listing.count(header), 1)
+        commands = listing.partition(header)[2].strip()
+        self.assertEqual(len(commands.splitlines()), 1)
+        self.assertEqual(len(commands.split(", ")), 19)
+        fake.responses["check.sudo_list"] = result(listing)
+        checks = await check_host(inventory(), "node", fake)
+        self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
 
     async def test_connection_failures_stop(self):
         for reason in ("auth", "connect", "host_key"):
@@ -127,6 +145,9 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             ("net.conn_sudo", "sudo-connections", "list_connections"),
             ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
             ("ctr.docker_sudo", "sudo-docker", "list_containers"),
+            ("acct.lslogins_sudo", "sudo-logins", "get_accounts"),
+            ("sudo.rules_sudo", "sudo-sudoers", "get_sudo_rules"),
+            ("ssh.effective_sudo", "sudo-sshd", "get_sshd_config"),
         ):
             with self.subTest(key=key):
                 fake = FakeTransport()
@@ -136,6 +157,16 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                                  [(name, "WARN")])
                 self.assertIn(tool, next(c.detail for c in checks if c.name == name))
                 self.assertNotIn("EXAMPLE", repr(checks))
+
+    async def test_missing_security_programs(self):
+        fake = FakeTransport()
+        for key in ("acct.lslogins_sudo", "sudo.rules_sudo", "ssh.effective_sudo"):
+            fake.responses[key] = result("", 127, "EXAMPLE")
+        checks = {c.name: c for c in await check_host(inventory(), "node", fake)}
+        for name in ("sudo-logins", "sudo-sudoers", "sudo-sshd"):
+            self.assertEqual(checks[name].status, "PASS")
+            self.assertIn("not installed", checks[name].detail)
+        self.assertNotIn("EXAMPLE", repr(checks))
 
     async def test_docker_missing_and_incomplete(self):
         for truncated, expected in ((False, "PASS"), (True, "FAIL")):
@@ -178,6 +209,9 @@ class CheckExitTests(unittest.TestCase):
             "(ALL) ALL\nUser reader may run the following commands on node:\n"
             + sudo_rule("/bin/ss -H -lntup"),
             sudo_rule("ALL"),
+            sudo_rule("/sbin/lslogins -p -a --export"),
+            sudo_rule("/usr/sbin/cvtsudoers -f json /etc/sudoers"),
+            sudo_rule("/bin/sshd -T"), sudo_rule("/sbin/sshd -T -o EXAMPLE"),
             "(ALL) ALL", "(ALL : ALL) ALL", sudo_rule("ALL", run_as=""), sudo_rule("/bin/EXAMPLE"),
             "(root) /bin/ss -H -lntup", "(root) NOPASSWD", sudo_rule(""),
             sudo_rule("/bin/ss -H -lntup") + "\n    " + sudo_rule("/usr/bin/docker inspect x"),

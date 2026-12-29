@@ -34,7 +34,7 @@ sudo = true                     # 目标机已放置 sudoers 模板
 [hosts.app-01]
 address = "192.0.2.11"
 labels = { env = "prod", system = "orders", dc = "center-a" }
-tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime"]
+tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime", "cluster", "security"]
 read_paths = ["/etc/nginx", "/opt/orders/conf"]      # 允许读配置的目录
 log_paths = ["/var/log/nginx", "/opt/orders/logs"]   # 允许读日志的目录
 
@@ -49,7 +49,7 @@ sudo = false
 
 - `address` 只能是 IP 地址。
 - `labels` 随意定义，模型可以用它筛选主机（例如"检查 system=orders 的所有主机"）。
-- `tool_groups` 决定这台主机开放哪些工具。默认是 `inventory`、`resources`、`processes`、`services`、`network`；读配置和目录要加 `files`，读日志和 journal 要加 `logs`，容器清单要加 `runtime`。
+- `tool_groups` 决定这台主机开放哪些工具。默认是 `inventory`、`resources`、`processes`、`services`、`network`；读配置和目录要加 `files`，读日志、journal 和访问日志统计要加 `logs`，容器清单要加 `runtime`，安全检查要加 `security`，集群取证要加 `cluster`。
 - `read_paths`、`log_paths` 是文件和日志工具能访问的目录。不写就读不了任何文件。放行原则和哪些文件永远读不到，见 [onboarding.md](onboarding.md#放行哪些目录)。
 - `sensitivity` 三档：`standard`（默认）、`restricted`（不返回命令行、文件内容和日志，只给元数据）、`metadata_only`（只允许主机信息、资源、磁盘、I/O、内核参数、网络配置）。
 - 配置文件不含密钥，但**不能被其他用户写入**，否则 OpsLens 拒绝加载：
@@ -122,7 +122,15 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 
 > app-01 上的 orders 服务从今天下午三点左右开始频繁重启。用 troubleshooting 帮我查原因。
 
-也可以直接提问，例如"app-01 上 8080 端口是哪个进程在监听？它是怎么启动的？""app-01 现在连着哪些数据库？"
+安全检查：
+
+> 用 security-baseline 检查 env=prod 的主机，报告写到 ./reports/security/。
+
+架构评估：
+
+> 订单系统部署在 system=orders 的这几台主机上，分属两个机房。用 architecture-review 评估它是不是集群部署、有没有单点。
+
+也可以直接提问，例如"app-01 上 8080 端口是哪个进程在监听？它是怎么启动的？""app-01 现在连着哪些数据库？""哪些账户有免密的 sudo？"
 
 读结果时注意：
 
@@ -140,6 +148,15 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 .venv/bin/opslens audit --since 2026-01-01
 .venv/bin/opslens audit --host app-01 --json
 ```
+
+核对报告里引用的证据编号：
+
+```bash
+.venv/bin/opslens evidence show E-0123456789ab            # 显示当时返回给模型的内容，并校验摘要
+.venv/bin/opslens evidence export --out evidence.json --host app-01 --since 2026-01-01
+```
+
+`show` 会重新计算内容的摘要并与入库时的值比对，输出 `digest: OK` 或 `digest: MISMATCH`。`export` 生成的文件权限为 0600，不会覆盖已有文件。证据默认只保留 30 天，需要长期留存的报告请及时导出。
 
 - 一次调用有 `START` 和 `END` 两行。被客户端取消或因断开而中断的调用，`END` 的状态是 `CANCELLED`；进程被强制终止时可能只有 `START`。
 - 审计默认保留 180 天，证据（返回给模型的同一份已脱敏结果）默认保留 30 天，可在配置的 `[opslens]` 中调整。
@@ -160,5 +177,11 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 | 文件工具返回 `UNSUPPORTED`，原因 `binary_file` | 文件含二进制内容或是压缩文件（如轮转后的 `.gz` 日志），不支持读取 |
 | `list_containers` 返回 `UNSUPPORTED` | 主机没装 Docker，或 Docker 版本太旧不支持 `--format json`。不代表主机上没有容器（可能用的是其他运行时） |
 | `list_connections` 的 `attribution` 不是 `full` | 没有对应的 sudo 规则，连接归属不到进程 |
+| `get_accounts` 的口令状态全是空，`password_status_available` 为 `false` | 没有 `lslogins` 的 sudo 规则（`OL_LOGINS`）。此时无法判断是否有空口令账户 |
+| `get_sudo_rules` 返回 `PERMISSION_DENIED` | 没有 `cvtsudoers` 的 sudo 规则（`OL_SUDOERS`）；返回 `UNSUPPORTED` 说明主机的 sudo 版本低于 1.8.23 |
+| `get_sshd_config` 的 `source` 是 `file` | 没有 `sshd -T` 的 sudo 规则（`OL_SSHD`），读的是配置文件原文：没出现的设置不代表关闭 |
+| `get_pending_updates` 返回 `UNSUPPORTED` | 主机不是 Debian/Ubuntu，本版本不支持 |
+| `summarize_access_log` 返回 `UNSUPPORTED`，原因 `log_format_unsupported` | 日志不是 common/combined 格式（例如 JSON 格式的访问日志） |
+| 安全类工具在某台主机返回 `DENIED` | 该主机的 `tool_groups` 没有 `security`，或敏感级别是 `metadata_only` |
 | 所有调用都返回 `AUDIT_UNAVAILABLE` | 状态目录或审计库不可写。检查 `~/.local/state/opslens` 的属主和权限 |
 | `opslens serve` 提示无法加载 MCP 服务 | 没有在装了依赖的虚拟环境里运行。使用 `.venv/bin/opslens` |

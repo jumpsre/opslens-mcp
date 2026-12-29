@@ -1,0 +1,2 @@
+s	777	example	example	/usr/local/example.sock
+d	2777	root	example	/opt/example data

@@ -48,7 +48,7 @@ class Docs(unittest.TestCase):
         parser = cli._parser()
         commands = set(parser._subparsers._group_actions[0].choices)
         for doc in DOCS:
-            for used in re.findall(r"opslens (serve|check-host|audit|report|demo|capture)\b", doc.read_text(encoding="utf-8")):
+            for used in re.findall(r"opslens (serve|check-host|audit|evidence|report|demo|capture)\b", doc.read_text(encoding="utf-8")):
                 self.assertIn(used, commands, f"{doc.name} uses 'opslens {used}'")
 
 

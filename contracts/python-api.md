@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.4.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.4.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -206,7 +206,7 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 - 不返回 GECOS（可能含个人信息）。超过 2000 个账户时截断并记 `TRUNCATED`。
 
 **sudo 规则（`get_sudo_rules`）**
-- 输入是 `cvtsudoers -f json` 的 JSON：`User_Specs[].User_List`、`Host_List`、`Cmnd_Specs[]`（`runasusers`、`runasgroups`、`Options`、`Commands`），以及 `Defaults`、`User_Aliases`、`Cmnd_Aliases`、`Runas_Aliases`、`Host_Aliases`。
+- 输入是 `cvtsudoers -f json` 的 JSON：`User_Specs[].User_List`、`Host_List`、`Cmnd_Specs[]`（`runasusers`、`runasgroups`、`Options`、`Commands`），以及 `Defaults`、`User_Aliases`、`Command_Aliases`、`Runas_Aliases`、`Host_Aliases`（0.4.1 更正：命令别名的键是 `Command_Aliases`，条目中以 `cmndalias` 引用）。
 - 每个 `Cmnd_Spec` 展开为一条规则。主体写法：用户为用户名，组为 `%组名`，非 Unix 组为 `%:组名`，网络组为 `+名称`，别名展开为其成员（展开失败时保留别名名称）。
 - `nopasswd`：`Options` 中 `authenticate` 为 `false`。`run_as` 缺省为 `["root"]`。取反的条目保留前缀 `!`。
 - `unrestricted`：存在命令为 `ALL` 的规则的主体；`nopasswd_unrestricted`：其中 `nopasswd` 为真的主体。
@@ -227,7 +227,7 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 - `cache_age_hours`：当前时间减 `upd.apt_cache` 的时间戳，保留 1 位小数；取不到为 `null` 并记缺口。时钟可注入。
 
 **集群取证（`get_cluster_evidence`）**
-- 已知软件表（按程序名 `comm` 匹配；Java 类按命令行中的类名或 jar 名匹配）：
+- 已知软件表。匹配一律先看程序名 `comm`；"命令行含…"是在 `comm` 条件之上的附加条件，不能单独成立（0.4.1 收紧：否则命令行里碰巧提到这些名字的无关进程会被误认）：
 
 | name | category | 匹配 |
 |---|---|---|
@@ -237,21 +237,21 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 | `envoy` | load-balancer | comm `envoy` |
 | `pacemaker` | cluster-manager | comm `pacemakerd`、`pacemaker-controld`、`crmd` |
 | `corosync` | cluster-manager | comm `corosync` |
-| `patroni` | cluster-manager | 命令行含 `patroni` |
+| `patroni` | cluster-manager | comm 为 `patroni`，或 comm 以 `python` 开头且命令行含 `patroni` |
 | `mysql` | database | comm `mysqld`、`mariadbd` |
 | `postgres` | database | comm `postgres`、`postmaster` |
 | `mongodb` | database | comm `mongod`、`mongos` |
 | `redis` | cache | comm `redis-server` |
 | `redis-sentinel` | cache | comm `redis-sentinel`，或 `redis-server` 且命令行含 `[sentinel]` |
 | `memcached` | cache | comm `memcached` |
-| `kafka` | queue | 命令行含 `kafka.Kafka` |
+| `kafka` | queue | comm `java` 且命令行含 `kafka.Kafka` |
 | `rabbitmq` | queue | comm `beam.smp` 且命令行含 `rabbit` |
-| `rocketmq` | queue | 命令行含 `NamesrvStartup` 或 `BrokerStartup` |
-| `zookeeper` | coordination | 命令行含 `QuorumPeerMain` |
+| `rocketmq` | queue | comm `java` 且命令行含 `NamesrvStartup` 或 `BrokerStartup` |
+| `zookeeper` | coordination | comm `java` 且命令行含 `QuorumPeerMain` |
 | `etcd` | coordination | comm `etcd` |
 | `consul` | coordination | comm `consul` |
-| `nacos` | registry | 命令行含 `nacos-server` 或 `com.alibaba.nacos` |
-| `elasticsearch` | search | 命令行含 `org.elasticsearch` |
+| `nacos` | registry | comm `java` 且命令行含 `nacos-server` 或 `com.alibaba.nacos` |
+| `elasticsearch` | search | comm `java` 且命令行含 `org.elasticsearch` |
 | `kubernetes` | orchestration | comm `kubelet`、`kube-apiserver`、`kube-controller`、`kube-scheduler`、`kube-proxy` |
 | `minio` | storage | comm `minio` |
 | `ceph` | storage | comm `ceph-mon`、`ceph-osd`、`ceph-mgr` |

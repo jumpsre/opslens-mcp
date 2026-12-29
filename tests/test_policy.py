@@ -17,7 +17,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(authorize(config, "missing", "inventory"))
         self.assertIsNone(authorize(config, "a", "resources"))
 
-    def test_m1_and_m2_matrix(self) -> None:
+    def test_m1_m2_m3_matrix(self) -> None:
         # Each cell lists withheld fields, or None for a denied call.
         matrix = {
             "list_hosts": ((), (), ()),
@@ -39,6 +39,14 @@ class PolicyTests(unittest.TestCase):
             "list_containers": ((), ("command",), None),
             "read_journal": ((), None, None),
             "read_log": ((), None, None),
+            "get_accounts": ((), (), None),
+            "get_sudo_rules": ((), (), None),
+            "get_sshd_config": ((), (), None),
+            "get_firewall_status": ((), (), ()),
+            "list_privileged_files": ((), (), None),
+            "get_pending_updates": ((), (), ()),
+            "get_cluster_evidence": ((), ("hints",), None),
+            "summarize_access_log": ((), None, None),
         }
         levels = ("standard", "restricted", "metadata_only")
         for tool, row in matrix.items():

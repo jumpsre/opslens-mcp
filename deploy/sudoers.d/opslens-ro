@@ -1,10 +1,21 @@
 # /etc/sudoers.d/opslens-ro  —— 用 visudo -cf 校验后放置，权限 0440
+# 每个别名是一条写死参数的只读命令（按发行版列出几个路径）。
+# 不想授权某一条：删掉它的 Cmnd_Alias 行，并从最后一行的列表里去掉它的名字。
 Defaults:opslens-ro !requiretty, !lecture
+
 # M1：监听套接字及其进程
-opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup
+Cmnd_Alias OL_LISTEN = /sbin/ss -H -lntup, /bin/ss -H -lntup, /usr/sbin/ss -H -lntup, /usr/bin/ss -H -lntup
 # M2：已建立的 TCP 连接及其进程
-opslens-ro ALL=(root) NOPASSWD: /sbin/ss -H -tnp state established, /bin/ss -H -tnp state established, /usr/sbin/ss -H -tnp state established, /usr/bin/ss -H -tnp state established
+Cmnd_Alias OL_CONN = /sbin/ss -H -tnp state established, /bin/ss -H -tnp state established, /usr/sbin/ss -H -tnp state established, /usr/bin/ss -H -tnp state established
 # M2：哪些用户有个人 crontab（只列文件名，不读内容）
-opslens-ro ALL=(root) NOPASSWD: /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool/cron -type f
+Cmnd_Alias OL_CRON = /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool/cron -type f
 # M2：容器清单
-opslens-ro ALL=(root) NOPASSWD: /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
+Cmnd_Alias OL_DOCKER = /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
+# M3：账户口令状态（只输出状态，不输出哈希）
+Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export, /usr/bin/lslogins -p -a --export
+# M3：全部 sudo 规则
+Cmnd_Alias OL_SUDOERS = /bin/cvtsudoers -f json /etc/sudoers, /usr/bin/cvtsudoers -f json /etc/sudoers
+# M3：sshd 生效配置（测试模式，不启动服务）
+Cmnd_Alias OL_SSHD = /sbin/sshd -T, /usr/sbin/sshd -T
+
+opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_SUDOERS, OL_SSHD

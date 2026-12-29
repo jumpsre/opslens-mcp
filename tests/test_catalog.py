@@ -14,7 +14,9 @@ class CatalogTests(unittest.TestCase):
         in_commands = False
         for line in CATALOG.read_text(encoding="utf-8").splitlines():
             if line.startswith("## "):
-                in_commands = line.startswith(("## M1 命令表", "## M2 命令表", "## 接入检查命令"))
+                in_commands = line.startswith(
+                    ("## M1 命令表", "## M2 命令表", "## M3 命令表", "## 接入检查命令")
+                )
             if in_commands and line.startswith("| `"):
                 entry_id, command, privilege = [cell.strip() for cell in line.split("|")[1:4]]
                 self.assertIn(privilege, ("普通", "**sudo**"))
@@ -23,7 +25,8 @@ class CatalogTests(unittest.TestCase):
         actual = []
         for key, entry in ENTRIES.items():
             self.assertEqual(key, entry.id)
-            self.assertEqual((entry.timeout_s, entry.max_bytes), (10, 1048576))
+            timeout = 30 if key in ("priv.setid", "priv.world_writable") else 10
+            self.assertEqual((entry.timeout_s, entry.max_bytes), (timeout, 1048576), key)
             self.assertIs(type(entry.sudo), bool)
             self.assertEqual(entry.argv, tuple(" ".join(entry.argv).split()))
             actual.append((key, " ".join(entry.argv), entry.sudo))

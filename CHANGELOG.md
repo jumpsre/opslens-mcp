@@ -31,11 +31,19 @@
 - 未纳入：防火墙规则与 RHEL 系补丁检查（所需 sudo 命令未获批准）。
 - 契约 v0.4.1。
 
+### 真机测试后的修正（契约 v0.4.2）
+在一台远程 Ubuntu 24.04 主机上实测后修正：
+- `get_host_facts` 判断时间同步不再调用 `timedatectl`（它会在目标机上临时拉起 `systemd-timedated`），改为 `stat` 检查 systemd-timesyncd 的状态文件和 `chronyc -n tracking`。
+- 拒绝清单增加以 `_key`、`_dsa`、`_ecdsa` 结尾的文件名（如 `/etc/ssh/ssh_host_ed25519_key`，此前只靠文件权限保护）。
+- `state_dir` 路径较长时不再表现为所有主机连接失败：连接复用套接字回退到 `$XDG_RUNTIME_DIR`，否则启动即报明确的配置错误。
+- sudo 命令被拒后 10 分钟内不重试，减少未安装 sudoers 模板的目标机上的 sudo 失败记录；`check-host` 提示这类主机应设 `sudo = false`。
+- `check-host` 的日志组检查：`adm` 组成员同样可读 journal，不再误报。
+
 ### 移除
 - v0.1 的采集器、HTTPS 网关、双中心报告及其测试和示例（保留在 git 历史，提交 `ff29578`）。
 
 ### 已知限制
-- 仅在 Ubuntu 24.04 上用真实输出验证；sudo 成功路径未在真机验证。详见 README。
+- 仅在 Ubuntu 24.04 上用真实输出验证（含一台远程主机）；sudo 成功路径未在真机验证；`chronyc` 的输出解析只有合成样例。详见 README。
 
 ## 0.1.0
 

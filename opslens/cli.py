@@ -18,6 +18,7 @@ from pathlib import Path
 from opslens.audit import _timestamp
 from opslens.checkhost import check_host
 from opslens.config import Config, ConfigError, load
+from opslens.executor import control_dir
 
 
 def _evidence_id(value: str) -> str:
@@ -198,10 +199,11 @@ def main(argv: list[str] | None = None) -> int:
     path = args.config or os.environ.get("OPSLENS_CONFIG") or "~/.config/opslens/config.toml"
     try:
         config = load(path)
-        if args.command == "serve":
-            return _serve(config)
         if args.command in ("audit", "evidence"):
             return _read_records(config, args)
+        control_dir(config)
+        if args.command == "serve":
+            return _serve(config)
         checks = asyncio.run(check_host(config, args.host_id))
     except ConfigError as exc:
         message = " ".join(str(exc).splitlines())

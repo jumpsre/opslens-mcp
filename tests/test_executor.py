@@ -1,6 +1,7 @@
 """Contract checks for command wrapping and the local SSH process."""
 
 import asyncio
+import hashlib
 import os
 import shlex
 import tempfile
@@ -9,8 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from opslens.config import Config, HostConfig
-from opslens.executor import ExecResult, ssh_transport, wrap
+from opslens.config import Config, ConfigError, HostConfig
+from opslens.executor import ExecResult, control_dir, ssh_transport, wrap
 from sshd_fixture import sshd_fixture
 
 
@@ -31,6 +32,95 @@ class WrapTests(unittest.TestCase):
         for seconds in (0, -1, True):
             with self.assertRaises(ValueError):
                 wrap(["uname"], False, seconds)
+
+
+class ControlDirTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        self.enterContext(patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.root)))
+        self.config = Config(str(self.root / ("s" * 50)), 1, 1, 30, 5, 3, {}, "example")
+
+    def test_utf8_boundary(self):
+        name = "例" + "s" * (49 - len(f"{self.root}/例/cm".encode()))
+        state = self.root / name
+        self.assertEqual(control_dir(replace(self.config, state_dir=str(state))), state / "cm")
+        self.assertFalse((self.root / "opslens").exists())
+        longer = str(state) + "s"
+        expected = hashlib.sha256(longer.encode()).hexdigest()[:8]
+        cm = control_dir(replace(self.config, state_dir=longer))
+        self.assertEqual(cm, self.root / "opslens" / f"cm-{expected}")
+        self.assertEqual(cm.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(Path(longer).exists())
+
+    def test_symlinked_state_parent_keeps_short_path(self):
+        target = self.root / ("home" * 15)
+        target.mkdir()
+        link = self.root / "home"
+        link.symlink_to(target)
+        state = link / ".local" / "state"
+        cm = control_dir(replace(self.config, state_dir=str(state)))
+        self.assertEqual(cm, state / "cm")
+        self.assertEqual((target / ".local/state/cm").stat().st_mode & 0o777, 0o700)
+
+    def test_symlinked_runtime_checks_target_permissions(self):
+        target = self.root / ("run" * 20)
+        target.mkdir(mode=0o700)
+        link = self.root / "run"
+        link.symlink_to(target)
+        os.environ["XDG_RUNTIME_DIR"] = str(link)
+        cm = control_dir(self.config)
+        self.assertEqual(cm.parent, link / "opslens")
+        self.assertEqual(cm.stat().st_mode & 0o777, 0o700)
+        target.chmod(0o720)
+        with self.assertRaises(ConfigError):
+            control_dir(self.config)
+
+    def test_runtime_length_limit(self):
+        name = "r" * (49 - len(f"{self.root}//opslens/cm-00000000".encode()))
+        for suffix in ("", "x"):
+            runtime = self.root / (name + suffix)
+            runtime.mkdir(mode=0o700)
+            os.environ["XDG_RUNTIME_DIR"] = str(runtime)
+            if suffix:
+                with self.assertRaises(ConfigError):
+                    control_dir(self.config)
+                self.assertFalse((runtime / "opslens").exists())
+            else:
+                self.assertEqual(len(str(control_dir(self.config)).encode()), 49)
+
+    def test_missing_runtime(self):
+        del os.environ["XDG_RUNTIME_DIR"]
+        with self.assertRaisesRegex(ConfigError, "state_dir is too long.*Shorten state_dir.*XDG_RUNTIME_DIR"):
+            control_dir(self.config)
+        os.environ["XDG_RUNTIME_DIR"] = str(self.root / "missing")
+        with self.assertRaises(ConfigError):
+            control_dir(self.config)
+        self.assertFalse((self.root / "missing").exists())
+
+    def test_unsafe_runtime(self):
+        with patch("os.getuid", return_value=os.getuid() + 1), self.assertRaises(ConfigError):
+            control_dir(self.config)
+        for mode in (0o720, 0o702):
+            self.root.chmod(mode)
+            with self.subTest(mode=mode), self.assertRaises(ConfigError):
+                control_dir(self.config)
+        self.assertFalse((self.root / "opslens").exists())
+
+    def test_runtime_symlinks(self):
+        target = self.root / "target"
+        target.mkdir()
+        target.chmod(0o755)
+        cm = control_dir(self.config)
+        cm.rmdir()
+        cm.parent.rmdir()
+        for link in (cm.parent, cm):
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(target)
+            with self.subTest(link=link), self.assertRaises(ConfigError):
+                control_dir(self.config)
+            link.unlink()
+        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(list(target.iterdir()), [])
 
 
 class Process:
@@ -63,7 +153,7 @@ class Process:
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.root = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = self.enterContext(tempfile.TemporaryDirectory(dir="/tmp"))
         self.host = HostConfig("one", "127.0.0.1", 2222, "reader", "/id", "/known", False,
                                "standard", (), {}, (), ())
         self.config = Config(self.root, 1, 1, 30, 5, 3, {"one": self.host}, "example")
@@ -97,9 +187,18 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cm.stat().st_mode & 0o777, 0o700)
         cm.rmdir()
         cm.symlink_to(self.root)
-        with self.assertRaises(OSError):
+        with self.assertRaises(ConfigError):
             await self.run_ssh()
         self.spawn.assert_awaited_once()
+
+    async def test_fallback_control_path_and_environment(self):
+        self.config = replace(self.config, state_dir=str(Path(self.root) / ("s" * 50)))
+        self.spawn.return_value = Process()
+        with patch.dict(os.environ, XDG_RUNTIME_DIR=self.root):
+            await self.run_ssh()
+            cm = control_dir(self.config)
+        self.assertIn(f"-oControlPath={cm}/%C", self.spawn.await_args.args)
+        self.assertEqual(self.spawn.await_args.kwargs["env"], {"PATH": "/usr/bin:/bin"})
 
     async def test_negative_limit(self):
         with self.assertRaises(ValueError):

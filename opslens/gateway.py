@@ -31,6 +31,9 @@ _MESSAGES = {
     "AUDIT_UNAVAILABLE": "Audit storage unavailable.",
     "INTERNAL": "Internal error.",
 }
+_UNSUPPORTED_REASONS = {
+    "unit not found": ("Unit not found.", "unit_not_found"),
+}
 
 
 def _error(request_id: str, code: str, reason: str | None = None) -> dict:
@@ -39,6 +42,9 @@ def _error(request_id: str, code: str, reason: str | None = None) -> dict:
     error: dict[str, Any] = {"code": code, "message": _MESSAGES[code]}
     if code == "UNAVAILABLE" and reason in ("connect", "auth", "host_key"):
         error["details"] = {"reason": reason}
+    elif code == "UNSUPPORTED" and reason in _UNSUPPORTED_REASONS:
+        error["message"], public_reason = _UNSUPPORTED_REASONS[reason]
+        error["details"] = {"reason": public_reason}
     return {"request_id": request_id, "error": error}
 
 

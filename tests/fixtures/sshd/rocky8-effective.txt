@@ -1,0 +1,8 @@
+port 22
+listenaddress 192.0.2.1:22
+permitrootlogin yes
+challengeresponseauthentication no
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+ciphers aes128-ctr,aes256-ctr
+subsystem sftp /usr/libexec/openssh/sftp-server
+hostkey /etc/ssh/example

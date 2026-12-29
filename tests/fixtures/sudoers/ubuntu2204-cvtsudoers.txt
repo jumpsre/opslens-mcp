@@ -1,0 +1,15 @@
+{
+  "Defaults": [{"Binding": [{"hostalias": "SERVERS"}], "Options": [{"use_pty": true}]}],
+  "User_Aliases": {"OPS": [{"usergroup": "sudo"}, {"nonunixgroup": "example"}, {"netgroup": "example2"}]},
+  "Host_Aliases": {"SERVERS": [{"hostname": "example.internal"}, {"networkaddr": "192.0.2.0/24"}]},
+  "Runas_Aliases": {"RUN": [{"username": "root"}, {"username": "example", "negated": true}]},
+  "Command_Aliases": {"READ": [{"cmndalias": "CHECK"}], "CHECK": [{"command": "/usr/sbin/sshd -T"}]},
+  "User_Specs": [
+    {"User_List": [{"useralias": "OPS"}], "Host_List": [{"hostalias": "SERVERS"}],
+     "Cmnd_Specs": [
+       {"runasusers": [{"runasalias": "RUN"}], "Commands": [{"cmndalias": "READ"}]},
+       {"Options": [{"authenticate": false}],
+        "Commands": [{"cmndalias": "UNKNOWN"}, {"command": "ALL", "negated": true}]}
+     ]}
+  ]
+}

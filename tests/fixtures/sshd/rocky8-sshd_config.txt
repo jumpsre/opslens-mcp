@@ -1,0 +1,10 @@
+#Port 22
+Port 2222
+Port 22
+PermitRootLogin no
+ChallengeResponseAuthentication no
+AllowUsers example example2
+AllowUsers example3
+Subsystem sftp /usr/libexec/openssh/sftp-server
+Match User example
+    PasswordAuthentication yes

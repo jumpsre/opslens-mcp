@@ -7,12 +7,21 @@
 ### M1
 - 8 个只读 MCP 工具：`list_hosts`、`get_host_facts`、`get_resource_usage`、`get_disk_usage`、`list_processes`、`list_services`、`get_service_detail`、`list_listeners`。
 - stdio MCP 服务 `opslens serve`；接入检查 `opslens check-host`；审计查询 `opslens audit`。
-- 命令目录：目标机上可执行的全部命令固定在 `contracts/catalog.md`，唯一的 sudo 规则是 `ss -H -lntup`。
+- 命令目录：目标机上可执行的全部命令固定在 `contracts/catalog.md`；M1 唯一的 sudo 规则是 `ss -H -lntup`。
 - 配置改为 TOML；按主机设置敏感级别（`standard`、`restricted`、`metadata_only`）。
 - 命令行脱敏；SQLite 审计与证据，审计先于执行。
 - Skills：`deployment-verification`、`routine-inspection`。
 - 目标机接入材料：sudoers 模板与接入手册。
 - 契约 `contracts/`（v0.2.2）及标准库实现的契约校验器。
+
+### M2
+- 新增 11 个只读工具：`read_config`、`list_directory`、`read_log`、`read_journal`、`get_process_detail`、`list_connections`、`get_network_config`、`get_kernel_params`、`get_io_stats`、`get_scheduled_tasks`、`list_containers`。
+- 路径策略：文件与日志工具只能访问配置中逐台放行的目录（`read_paths`、`log_paths`）；密钥类文件一律拒绝；符号链接解析后复核。
+- 文本脱敏：配置与日志中的口令（键值、空格分隔、XML、YAML 多行、URL 凭据、认证头、常见令牌形态）。
+- sudoers 模板增至四条写死的只读命令，每条可单独删除；`check-host` 逐条检查并检查读日志所需的组。
+- 被取消或因断开而中断的调用在审计中记为 `CANCELLED`。
+- Skills：新增 `handover-review`、`troubleshooting`；`deployment-verification` 增加依赖关系核对。
+- 契约 v0.3.2。
 
 ### 移除
 - v0.1 的采集器、HTTPS 网关、双中心报告及其测试和示例（保留在 git 历史，提交 `ff29578`）。

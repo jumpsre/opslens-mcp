@@ -14,7 +14,7 @@ class CatalogTests(unittest.TestCase):
         in_commands = False
         for line in CATALOG.read_text(encoding="utf-8").splitlines():
             if line.startswith("## "):
-                in_commands = line.startswith(("## M1 命令表", "## 接入检查命令"))
+                in_commands = line.startswith(("## M1 命令表", "## M2 命令表", "## 接入检查命令"))
             if in_commands and line.startswith("| `"):
                 entry_id, command, privilege = [cell.strip() for cell in line.split("|")[1:4]]
                 self.assertIn(privilege, ("普通", "**sudo**"))
@@ -33,8 +33,54 @@ class CatalogTests(unittest.TestCase):
         for char in "|><;&`$\n\r":
             with self.subTest(char=char), self.assertRaises(ValueError):
                 Entry("invalid", ("example", "a" + char + "b"), False)
+        for arg in ("{unit}{unit}", "{unit}/{pid}", "{other}", "literal", "{{unit}}", "{unit", "unit}"):
+            with self.subTest(arg=arg), self.assertRaises(ValueError):
+                Entry("invalid", ("example", arg), False, params={"unit": str})
         with self.assertRaises(ValueError):
-            Entry("invalid", ("example", "--option={unit}"), False, params={"unit": str})
+            Entry("invalid", ("example", "--option={unit}"), False)
+
+    def test_file_arguments(self) -> None:
+        for path in ("/etc/.config@a+b,c:=d", "/" + "a" * 255):
+            for key in ("file.realpath", "file.stat", "file.head", "file.tail"):
+                self.assertEqual(render(key, path=path)[-2:], ("--", path))
+            self.assertEqual(
+                render("dir.list", path=path),
+                ("find", path, "-mindepth", "1", "-maxdepth", "1", "-printf",
+                 r"%y\t%s\t%m\t%u\t%g\t%T@\t%f\t%l\n"),
+            )
+        for path in (
+            "/etc/../etc/shadow", "/etc/x;id", "/etc/$(id)", "-maxdepth", "/etc/a b", "/etc/x\n",
+            "/etc/a\nb", "/etc/./x", "/etc/..", "/", "/" + "a" * 256, None,
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                render("dir.list", path=path)
+        for name in ("job.1-test_a", "a" * 100):
+            path = "/etc/cron.d/" + name
+            self.assertEqual(render("cron.read", cron_file=path)[-2:], ("--", path))
+        for path in ("/etc/cron.d/../shadow", "/etc/crontab", "/etc/cron.d/a\n", "/etc/cron.d/" + "a" * 101):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                render("cron.read", cron_file=path)
+
+    def test_pid(self) -> None:
+        for pid in (1, 4194304):
+            self.assertEqual(render("proc.limits", pid=pid), ("cat", f"/proc/{pid}/limits"))
+            self.assertEqual(render("proc.detail", pid=pid)[-2:], ("-p", str(pid)))
+        for pid in (0, -1, True, "1", 1.0, 4194305):
+            with self.subTest(pid=pid), self.assertRaises(ValueError):
+                render("proc.status", pid=pid)
+
+    def test_journal(self) -> None:
+        for priority in ("err", "warning", "info", "debug"):
+            argv = render("log.journal_kernel", minutes=1, priority=priority)
+            self.assertEqual(argv[-4:], ("-p", priority, "--since=-1min", "-k"))
+        argv = render("log.journal_unit", minutes=10080, priority="info", unit="a.service")
+        self.assertEqual(argv[-3:], ("--since=-10080min", "-u", "a.service"))
+        for minutes in (0, 10081, "60", True, 1.0):
+            with self.subTest(minutes=minutes), self.assertRaises(ValueError):
+                render("log.journal_kernel", minutes=minutes, priority="info")
+        for priority in ("0", "emerg; id", "info\n", None):
+            with self.subTest(priority=priority), self.assertRaises(ValueError):
+                render("log.journal_kernel", minutes=60, priority=priority)
 
     def test_static_and_parameter_names(self) -> None:
         for key, entry in ENTRIES.items():

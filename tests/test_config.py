@@ -139,3 +139,28 @@ class ConfigTests(unittest.TestCase):
             self.path.chmod(mode)
             with self.subTest(mode=mode), self.assertRaisesRegex(ConfigError, "permissions"):
                 load(self.path)
+
+    def test_label_keys(self) -> None:
+        key = "A0_-." + "x" * 27
+        host = self.parse(f'[hosts.a]\naddress="::1"\nlabels={{"{key}"="a:b"}}').hosts["a"]
+        self.assertEqual(host.labels[key], "a:b")
+        for invalid in ("", key + "x", "a:b", "a b", "标签", "a\n"):
+            with self.subTest(key=invalid), self.assertRaisesRegex(ConfigError, "labels"):
+                self.parse(f'[hosts.a]\naddress="::1"\nlabels={{{json.dumps(invalid)}="ok"}}')
+
+    def test_remote_prefixes(self) -> None:
+        host = self.parse("""
+            [defaults]
+            read_paths = ["//etc///nginx/", "/app..v2//"]
+            [hosts.a]
+            address = "::1"
+            log_paths = ["///", "/var//log/"]
+        """).hosts["a"]
+        self.assertEqual(host.read_paths, ("/etc/nginx", "/app..v2"))
+        self.assertEqual(host.log_paths, ("/", "/var/log"))
+
+    def test_invalid_remote_prefixes(self) -> None:
+        for field in ("read_paths", "log_paths"):
+            for path in ("/etc/../var", "/..", "/etc//..", "relative"):
+                with self.subTest(field=field, path=path), self.assertRaisesRegex(ConfigError, field):
+                    self.parse(f'[defaults]\n{field}=["/ok","{path}"]\n[hosts.a]\naddress="::1"')

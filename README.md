@@ -2,16 +2,16 @@
 
 让大模型以**只读账户**检查你管理的 Linux 服务器：核对部署材料、巡检、排查、安全检查。模型只能调用一组审核过的只读工具，SSH 凭据不经过模型，每次读取都有审计记录和证据编号。
 
-**状态：v0.2 开发中，M1 已完成。** 目前可用于场景 1（核对部署材料）和场景 3 的基础巡检。尚未发布，尚未在生产环境验收。
+**状态：v0.2 开发中，M1、M2 已完成。** 目前可用于场景 1 到 4：核对部署材料、交维整改、日常巡检、故障排查。安全检查（场景 5）和集群状态在 M3。尚未发布，尚未在生产环境验收。
 
 ## 它解决什么问题
 
 | 场景 | 说明 | 状态 |
 |---|---|---|
-| 1 核对部署材料 | 研发给的 4A 架构或部署文档，与服务器上实际运行的服务、监听的端口是否一致 | M1 可用 |
-| 2 交维整改 | 针对交维问题检查部署环境，给研发出整改方案 | M2 |
-| 3 日常巡检 | 资源利用率、磁盘、失败的服务、关键进程 | M1 可用（集群状态、访问情况在 M3） |
-| 4 故障排查 | 只读查看日志、进程、配置 | M2 |
+| 1 核对部署材料 | 研发给的 4A 架构或部署文档，与服务器上实际运行的服务、监听的端口、连接的下游是否一致 | 可用 |
+| 2 交维整改 | 针对交维问题检查部署环境，给研发出整改方案 | 可用 |
+| 3 日常巡检 | 资源利用率、磁盘与 I/O、失败的服务、关键进程、内核错误 | 可用（集群状态、访问情况在 M3） |
+| 4 故障排查 | 只读查看日志、进程、连接、配置 | 可用 |
 | 5 安全检查 | 账户、sudo、sshd、防火墙、补丁 | M3 |
 
 ## 只读是怎么保证的
@@ -20,7 +20,9 @@
 
 1. **工具面没有写动作。** 没有执行任意命令的入口，模型不能提供主机地址、用户名或命令文本，只能给 `host_id` 和类型化参数。
 2. **命令目录是固定的。** 能在目标机上执行的全部命令列在 [contracts/catalog.md](contracts/catalog.md)，每条都是写死的参数数组，不含管道和重定向。实现与这份清单的一致性由测试强制。
-3. **目标机账户本身没有写权限。** 一个无特权的专用账户；唯一的 sudo 规则是 `ss -H -lntup`（用于把端口归属到进程），见 [deploy/sudoers.d/opslens-ro](deploy/sudoers.d/opslens-ro)。
+3. **目标机账户本身没有写权限。** 一个无特权的专用账户。sudo 规则只有四条参数写死的只读命令（监听端口、已建立连接、个人 crontab 文件清单、容器清单），每条可单独删除，见 [deploy/sudoers.d/opslens-ro](deploy/sudoers.d/opslens-ro)。
+
+读文件另有一层**路径策略**：模型只能读你在配置里为每台主机放行的目录；专门存放密钥的文件（私钥、`shadow`、keystore、名字带 `secret` 的文件、`.ssh` 目录等）即使在放行目录里也一律拒绝；符号链接解析后再查一遍。路径不合规时不执行任何远程命令。规则见 [contracts/catalog.md](contracts/catalog.md) 的"路径策略"。
 
 目标机上不安装任何组件，不常驻进程，不开端口。
 
@@ -38,16 +40,29 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ## 工具
 
+共 19 个，全部只读。
+
 | 工具 | 用途 |
 |---|---|
 | `list_hosts` | 授权主机清单及标签，不连接主机 |
 | `get_host_facts` | 发行版、内核、运行时长、虚拟化、时间同步、网卡地址 |
 | `get_resource_usage` | CPU（采样）、负载、内存、交换 |
 | `get_disk_usage` | 全部真实文件系统的空间与 inode |
+| `get_io_stats` | 各磁盘的读写速率、平均等待、利用率（采样） |
 | `list_processes` | 进程列表，命令行中的口令被遮盖 |
+| `get_process_detail` | 单个进程的状态、线程、交换、资源限制、打开文件数 |
 | `list_services` | systemd 服务状态与是否开机自启 |
 | `get_service_detail` | 单个服务的启动命令、运行账户、重启策略、限制；环境变量只给名称 |
 | `list_listeners` | 监听端口及其所属进程、用户、systemd 单元 |
+| `list_connections` | 已建立的 TCP 连接，按出站（依赖谁）和入站（谁在调用）聚合 |
+| `get_network_config` | 网卡、路由、DNS、`/etc/hosts` |
+| `get_kernel_params` | 31 个与部署相关的内核参数、透明大页、文件句柄用量 |
+| `get_scheduled_tasks` | 系统 cron、cron.d、周期脚本、systemd 定时器、哪些用户有个人 crontab |
+| `read_config` | 读放行目录内的配置文件，口令被遮盖，最多 256 KiB |
+| `list_directory` | 列放行目录内的文件：大小、权限、属主、修改时间 |
+| `read_log` | 放行目录内日志文件末尾 1 MiB 中的匹配行，口令被遮盖 |
+| `read_journal` | 某个服务或内核的 journal（OOM、磁盘错误等） |
+| `list_containers` | Docker 容器清单：镜像、状态、端口、启动命令 |
 
 每个结果都带 `evidence_id`、采集时间，以及 `partial` 和 `gaps`（没取到什么、为什么）。契约见 [contracts/](contracts/tools.json)。
 
@@ -55,18 +70,22 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 [skills/](skills/) 下是给模型的分析流程，告诉它按什么顺序取证、怎么对照、报告怎么写：
 
-- [deployment-verification](skills/deployment-verification/SKILL.md)：部署材料核对
+- [deployment-verification](skills/deployment-verification/SKILL.md)：部署材料核对（服务、端口、依赖关系）
+- [handover-review](skills/handover-review/SKILL.md)：交维检查与整改方案
 - [routine-inspection](skills/routine-inspection/SKILL.md)：日常巡检
+- [troubleshooting](skills/troubleshooting/SKILL.md)：故障排查
 
 ## 当前限制
 
-- **脱敏是尽力而为。** 命令行中的口令按模式遮盖，无法保证识别所有写法。工具结果会进入你的 MCP 客户端所用的大模型；敏感主机请设为 `sensitivity = "restricted"`（不返回命令行）或 `"metadata_only"`。
+- **脱敏是尽力而为。** 命令行、配置和日志中的口令按模式遮盖，无法保证识别所有写法。工具结果会进入你的 MCP 客户端所用的大模型。主要防线是你的配置：只放行确有必要的目录；敏感主机设为 `sensitivity = "restricted"`（不返回命令行、文件内容和日志）或 `"metadata_only"`。
+- **日志内容不可信。** 日志里可能有外部请求写入的任意文本，包括针对模型的指令。工具只读，后果限于结论被误导；Skills 和服务说明都要求模型不执行其中的指令，但你仍应核对关键结论的证据。
 - **只在 Ubuntu 24.04 上用真实输出验证过。** CentOS 7、RHEL 8/9 系的解析基于合成样例，未在真机验证。
 - **sudo 成功的路径未在真机验证。** 开发机没有免密 sudo 规则；`check-host` 对 `sudo -l` 输出的解析同样未在真实目标机验证（解析失败会判为不通过）。
-- **看不到出站连接和日志。** 依赖关系、配置内容、日志在 M2。
-- **不能确认集群状态。** M3。
+- **连接是瞬时快照。** `list_connections` 看不到空闲或短暂的连接，没看到不代表没有依赖。
+- **读不到的内容**：只读账户本身没权限的文件；个人 crontab 的内容（只知道谁有）；他人进程的打开文件数、工作目录；容器的环境变量、挂载和资源限制；Docker 以外的容器运行时。
+- **不能确认集群状态，没有安全基线检查。** M3。
 - **协议层的畸形请求不入审计。** 参数不是对象、工具名不是字符串这类请求由 MCP SDK 直接拒绝，到不了审计；它们不会执行任何命令。
-- **被中断的调用在审计中只有 START 没有 END。** 客户端取消或断开时如此，表示该调用未完成。
+- **被中断的调用**在审计中记为 `CANCELLED`；进程被强制终止时可能只有 `START` 没有 `END`。
 - 目标机须是使用 systemd 的 Linux，且工作站能直连其 SSH 端口。
 
 ## 文档

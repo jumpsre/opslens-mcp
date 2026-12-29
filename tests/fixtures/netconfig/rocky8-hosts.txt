@@ -1,0 +1,2 @@
+::1 localhost localhost6
+192.0.2.12 node2.example.internal node2 # example

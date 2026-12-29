@@ -1,0 +1,3 @@
+127.0.0.1 localhost
+::1 ip6-localhost ip6-loopback
+192.0.2.13 node3.example.internal node3 # example

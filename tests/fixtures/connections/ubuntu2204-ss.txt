@@ -1,0 +1,2 @@
+0   0   [::ffff:192.0.2.13]:22  [::ffff:192.0.2.51]:50500 users:(("sshd",pid=1423,fd=4))
+0   0   [fe80::13]%enp1s0:41002 [fe80::2]%enp1s0:443 users:(("example worker",pid=213,fd=7))

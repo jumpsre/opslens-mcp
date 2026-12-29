@@ -44,6 +44,20 @@ class CliTests(unittest.TestCase):
             self.assertEqual(server.run.call_count, 3)
             server.run.assert_called_with(expected)
 
+    def test_control_path_error_precedes_serve_and_host_checks(self):
+        state = self.root / ("s" * 50)
+        self.path.write_text(f'[opslens]\nstate_dir="{state}"\n[hosts.node]\naddress="127.0.0.1"\n')
+        os.environ.pop("XDG_RUNTIME_DIR", None)
+        with patch.object(cli, "_serve") as serve, patch.object(cli, "check_host") as check:
+            for args in (("serve",), ("check-host", "node", "--json")):
+                with self.subTest(command=args[0]):
+                    code, out, err = self.invoke(*args)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertRegex(err, "state_dir is too long.*Shorten state_dir.*XDG_RUNTIME_DIR")
+            serve.assert_not_called()
+            check.assert_not_called()
+        self.assertEqual(self.invoke("audit", "--json"), (0, "[]\n", ""))
+
     def test_missing_mcp_only_affects_serve(self):
         original = __import__
 

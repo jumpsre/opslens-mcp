@@ -1,0 +1,75 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "summarize_access_log",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "path": "/var/log/nginx/access.log",
+    "resolved_path": "/var/log/nginx/access.log",
+    "size_bytes": 48211332,
+    "format": "combined",
+    "parsed_lines": 5210,
+    "unparsed_lines": 3,
+    "first_timestamp": "29/Dec/2026:16:40:02 +0800",
+    "last_timestamp": "29/Dec/2026:16:58:03 +0800",
+    "window_seconds": 1081,
+    "requests_per_minute": {
+      "average": 289.2,
+      "peak": 412
+    },
+    "status_classes": {
+      "2xx": 4980,
+      "3xx": 60,
+      "4xx": 120,
+      "5xx": 50,
+      "other": 0
+    },
+    "top_status": [
+      {
+        "status": 200,
+        "count": 4975
+      },
+      {
+        "status": 404,
+        "count": 110
+      },
+      {
+        "status": 502,
+        "count": 48
+      }
+    ],
+    "methods": {
+      "GET": 4100,
+      "POST": 1110
+    },
+    "top_paths": [
+      {
+        "path": "/api/orders",
+        "count": 2210,
+        "errors_5xx": 41
+      },
+      {
+        "path": "/health",
+        "count": 1081,
+        "errors_5xx": 0
+      }
+    ],
+    "top_clients": [
+      {
+        "address": "192.0.2.5",
+        "count": 3900
+      },
+      {
+        "address": "192.0.2.6",
+        "count": 1310
+      }
+    ],
+    "request_time": null,
+    "truncated": true
+  }
+}

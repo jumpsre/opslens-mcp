@@ -1,6 +1,6 @@
 # 错误码与缺口码
 
-契约版本 0.3.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
+契约版本 0.4.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
 
 ## 两种结果
 - **失败**：整个调用没有可用数据，返回 `{"request_id", "error": {"code", "message", "details"?}}`。
@@ -36,6 +36,9 @@
 | `UNSUPPORTED` | `not_regular_file` | Not a regular file. | 目标不是普通文件 |
 | `UNSUPPORTED` | `not_directory` | Not a directory. | 目标不是目录 |
 | `UNSUPPORTED` | `binary_file` | Binary or undecodable file. | 含 NUL 字节或无法解码 |
+| `UNSUPPORTED` | `package_manager_unsupported` | Package manager not supported. | 主机不是 apt 系；RHEL 系的补丁检查需要未获批准的 sudo 命令 |
+| `UNSUPPORTED` | `log_format_unsupported` | Log format not recognised. | 访问日志中能按 common/combined 格式解析的行不足一半 |
+| `PERMISSION_DENIED` | `sudo_rule` | Command permission denied. | 工具必需的 sudo 规则未配置（`get_sudo_rules`） |
 | `PERMISSION_DENIED` | `journal_group` | Command permission denied. | 只读账户不在 `systemd-journal` 组 |
 | `PERMISSION_DENIED` | `file_mode` | Command permission denied. | 只读账户对该文件或目录没有读权限 |
 

@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "settings"
+  ],
+  "properties": {
+    "source": {
+      "enum": [
+        "effective",
+        "file"
+      ]
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 2000
+          },
+          {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            }
+          }
+        ]
+      }
+    }
+  }
+}

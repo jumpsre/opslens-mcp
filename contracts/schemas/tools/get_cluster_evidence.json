@@ -1,0 +1,158 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "components",
+    "secondary_addresses",
+    "peer_attribution"
+  ],
+  "properties": {
+    "components": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "category",
+          "pids",
+          "units",
+          "listening_ports",
+          "peers",
+          "hints"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "virtual-ip",
+              "load-balancer",
+              "cluster-manager",
+              "database",
+              "cache",
+              "queue",
+              "coordination",
+              "search",
+              "registry",
+              "orchestration",
+              "storage"
+            ]
+          },
+          "pids": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "units": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string"
+            }
+          },
+          "listening_ports": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "peers": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "address",
+                "port",
+                "direction",
+                "count",
+                "same_service"
+              ],
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "direction": {
+                  "enum": [
+                    "outbound",
+                    "inbound"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "same_service": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "hints": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            }
+          }
+        }
+      }
+    },
+    "secondary_addresses": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "interface",
+          "family",
+          "address",
+          "prefix_len"
+        ],
+        "properties": {
+          "interface": {
+            "type": "string"
+          },
+          "family": {
+            "enum": [
+              "ipv4",
+              "ipv6"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "prefix_len": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          }
+        }
+      }
+    },
+    "peer_attribution": {
+      "enum": [
+        "full",
+        "partial",
+        "none"
+      ]
+    }
+  }
+}

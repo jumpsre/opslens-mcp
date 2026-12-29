@@ -1,0 +1,71 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_cluster_evidence",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "components": [
+      {
+        "name": "keepalived",
+        "category": "virtual-ip",
+        "pids": [
+          812,
+          813
+        ],
+        "units": [
+          "keepalived.service"
+        ],
+        "listening_ports": [],
+        "peers": [],
+        "hints": []
+      },
+      {
+        "name": "redis",
+        "category": "cache",
+        "pids": [
+          1190
+        ],
+        "units": [
+          "redis.service"
+        ],
+        "listening_ports": [
+          6379,
+          16379
+        ],
+        "peers": [
+          {
+            "address": "192.0.2.51",
+            "port": 6379,
+            "direction": "outbound",
+            "count": 1,
+            "same_service": true
+          },
+          {
+            "address": "192.0.2.11",
+            "port": 6379,
+            "direction": "inbound",
+            "count": 4,
+            "same_service": false
+          }
+        ],
+        "hints": [
+          "command line contains --cluster-enabled yes"
+        ]
+      }
+    ],
+    "secondary_addresses": [
+      {
+        "interface": "ens192",
+        "family": "ipv4",
+        "address": "192.0.2.100",
+        "prefix_len": 32
+      }
+    ],
+    "peer_attribution": "full"
+  }
+}

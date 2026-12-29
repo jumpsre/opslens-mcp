@@ -9,7 +9,6 @@ skills:
 risk: low
 depends_on:
 - BE-020
-- BE-022
 - BE-023
 - BE-025
 contracts:

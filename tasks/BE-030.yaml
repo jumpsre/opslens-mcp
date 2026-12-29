@@ -10,7 +10,6 @@ skills:
 risk: medium
 depends_on:
 - BE-020
-- BE-022
 - BE-023
 - BE-026
 contracts:

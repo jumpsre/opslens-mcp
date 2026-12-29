@@ -3,6 +3,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -207,7 +208,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
 # Starts the real server.run, with the SSH transport replaced by one that takes three seconds,
 # so that a call is reliably still in flight when the test cancels it or closes stdin.
 SLOW_SERVER = """
-import asyncio, sys
+import asyncio, os, sys, time
 from opslens import config, server
 from opslens.executor import ExecResult
 from opslens.gateway import Gateway
@@ -219,6 +220,15 @@ async def slow(host, argv, **kwargs):
 class SlowGateway(Gateway):
     def __init__(self, cfg):
         super().__init__(cfg, slow)
+        delay = float(os.environ.get("OPSLENS_TEST_SLOW_FINISH", "0"))
+        if delay and self.audit is not None:
+            real = self.audit.finish
+
+            def slow_finish(*args, **kwargs):  # a slow disk
+                time.sleep(delay)
+                return real(*args, **kwargs)
+
+            self.audit.finish = slow_finish
 
     def close(self):
         super().close()
@@ -239,9 +249,11 @@ class LifecycleTest(unittest.TestCase):
         self.path.write_text(CONFIG.format(state=Path(self.tmp.name) / "state"), encoding="utf-8")
         self.path.chmod(0o600)
 
-    def start(self):
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ROOT), "HOME": self.tmp.name}
-        proc = subprocess.Popen([sys.executable, "-c", SLOW_SERVER, str(self.path)], env=env, text=True,
+    def start(self, slow_finish=0):
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ROOT), "HOME": self.tmp.name,
+               "OPSLENS_TEST_SLOW_FINISH": str(slow_finish)}
+        # Development mode makes asyncio report tasks that are dropped or whose errors are never read.
+        proc = subprocess.Popen([sys.executable, "-X", "dev", "-c", SLOW_SERVER, str(self.path)], env=env, text=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(proc.kill)
         for stream in (proc.stdin, proc.stdout, proc.stderr):
@@ -265,6 +277,8 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(proc.wait(timeout=10), 0, err)
         self.assertIn("gateway closed", err)
         self.assertNotIn("Traceback", err)
+        self.assertNotIn("Task exception was never retrieved", err)
+        self.assertNotIn("Task was destroyed", err)
         for line in out.splitlines():
             self.assertEqual(json.loads(line)["jsonrpc"], "2.0")
         return [json.loads(line) for line in out.splitlines()]
@@ -282,21 +296,36 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(replies[3]["result"]["isError"])
         self.assertIn("error", replies[2])
         self.finish(proc)
-        # The interrupted call must still be closed in the audit trail.
-        import sqlite3
+        self.assert_interrupted_call_audited()
+
+    def assert_interrupted_call_audited(self):
+        """The interrupted call must still be closed in the audit trail."""
         db = sqlite3.connect(str(Path(self.tmp.name) / "state" / "audit.sqlite"))
         self.addCleanup(db.close)
         rows = db.execute("SELECT phase, status FROM audit_event WHERE tool = 'get_host_facts' ORDER BY seq").fetchall()
         self.assertEqual(rows, [("START", None), ("END", "CANCELLED")])
 
     def test_clean_exit_when_stdin_closes_mid_call(self):
-        proc = self.start()
+        for slow_finish in (0, 0.3):  # the second run stands in for a slow disk
+            with self.subTest(slow_finish=slow_finish):
+                self.setUp()
+                proc = self.start(slow_finish)
+                self.handshake(proc)
+                self.send(proc, id=2, method="tools/call",
+                          params={"name": "get_host_facts", "arguments": {"host_id": "app-01"}})
+                self.send(proc, id=3, method="tools/call", params={"name": "list_hosts", "arguments": {}})
+                while json.loads(proc.stdout.readline()).get("id") != 3:
+                    pass
+                self.finish(proc)
+                self.assert_interrupted_call_audited()
+
+    def test_cancelled_call_is_audited_on_a_slow_disk(self):
+        proc = self.start(slow_finish=0.3)
         self.handshake(proc)
         self.send(proc, id=2, method="tools/call", params={"name": "get_host_facts", "arguments": {"host_id": "app-01"}})
-        self.send(proc, id=3, method="tools/call", params={"name": "list_hosts", "arguments": {}})
-        while json.loads(proc.stdout.readline()).get("id") != 3:
-            pass
+        self.send(proc, method="notifications/cancelled", params={"requestId": 2})
         self.finish(proc)
+        self.assert_interrupted_call_audited()
 
     def test_malformed_requests_get_protocol_errors_and_nothing_else_on_stdout(self):
         proc = self.start()

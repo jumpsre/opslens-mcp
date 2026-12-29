@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.2.1。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.2.2。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -49,8 +49,9 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | `disk.df` | `df -PT -B1` | 普通 | `get_disk_usage` | |
 | `disk.inodes` | `df -Pi` | 普通 | `get_disk_usage` | |
 | `disk.mounts` | `cat /proc/mounts` | 普通 | `get_disk_usage` | 取只读标志 |
-| `proc.list` | `ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,comm:32=,args=` | 普通 | `list_processes` | |
-| `proc.list_nounit` | `ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,comm:32=,args=` | 普通 | `list_processes` | `proc.list` 因不支持 `unit` 失败时的退路；`unit` 为 `null` 并记 `UNSUPPORTED` |
+| `proc.list` | `ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,unit:64=,args=` | 普通 | `list_processes` | 除行尾的 `args` 外各字段都不含空白，按空白分词解析，不按固定列宽切片 |
+| `proc.list_nounit` | `ps -eo pid=,ppid=,user:32=,pcpu=,pmem=,rss=,etimes=,args=` | 普通 | `list_processes` | `proc.list` 因不支持 `unit` 失败时的退路；`unit` 为 `null` 并记 `UNSUPPORTED` |
+| `proc.comm` | `ps -eo pid=,comm=` | 普通 | `list_processes` | 程序名可含空格，单独取；某 PID 在本条输出中不存在时，程序名取 `args` 第一个词的 basename |
 | `svc.units` | `systemctl list-units --type=service --all --no-legend --no-pager --plain` | 普通 | `list_services` | |
 | `svc.unit_files` | `systemctl list-unit-files --type=service --no-legend --no-pager` | 普通 | `list_services` | |
 | `svc.show` | `systemctl show --no-pager -p Id,Description,LoadState,ActiveState,SubState,UnitFileState,FragmentPath,MainPID,ExecStart,User,Group,WorkingDirectory,Restart,NRestarts,ActiveEnterTimestamp,LimitNOFILE,MemoryCurrent,TasksCurrent,Environment,EnvironmentFiles,Requires,After -- {unit}` | 普通 | `get_service_detail` | `Environment` 的值只在内存中用于提取变量名，不入证据库、不入审计、不返回 |

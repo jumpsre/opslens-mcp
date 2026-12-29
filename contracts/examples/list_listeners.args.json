@@ -21,6 +21,9 @@
     {
       "host_id": "app-01",
       "protocol": "sctp"
+    },
+    {
+      "host_id": "app-01\n"
     }
   ]
 }

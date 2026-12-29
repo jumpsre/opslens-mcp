@@ -12,6 +12,9 @@
     },
     {
       "host": "x"
+    },
+    {
+      "label": "system=orders\n"
     }
   ]
 }

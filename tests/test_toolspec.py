@@ -19,7 +19,7 @@ class ToolSpecTests(unittest.TestCase):
             tool["name"]: {key: tool[key] for key in fields}
             for tool in manifest["tools"] if tool["status"] == "frozen"
         }
-        self.assertEqual(len(expected), 19)
+        self.assertEqual(len(expected), 27)
         self.assertEqual({key: asdict(spec) for key, spec in TOOL_SPECS.items()}, expected)
 
     def test_argument_examples(self) -> None:
@@ -62,6 +62,14 @@ class ToolSpecTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(validate_arguments("read_config", {"host_id": "a", "path": path}))
 
+    def test_access_log_top(self) -> None:
+        args = {"host_id": "app-01", "path": "/var/log/nginx/access.log"}
+        for top in (1, 50):
+            self.assertEqual(validate_arguments("summarize_access_log", {**args, "top": top}), [])
+        for top in (-1, 0, 51, True, 1.0, "1", None):
+            with self.subTest(top=top):
+                self.assertTrue(validate_arguments("summarize_access_log", {**args, "top": top}))
+
     def test_limit_type_and_bounds(self) -> None:
         for limit in (1, 200):
             self.assertEqual(validate_arguments("list_processes", {"host_id": "a", "limit": limit}), [])
@@ -70,8 +78,8 @@ class ToolSpecTests(unittest.TestCase):
                 self.assertTrue(validate_arguments("list_processes", {"host_id": "a", "limit": limit}))
 
     def test_unknown_tools_and_invalid_types(self) -> None:
-        for tool in ("unknown", "get_accounts"):
-            self.assertTrue(validate_arguments(tool, {}))
+        self.assertTrue(validate_arguments("unknown", {}))
+        self.assertTrue(validate_arguments("get_accounts", {}))
         for args in (None, [], "a", 0, False, {"label": 1}):
             with self.subTest(args=args):
                 self.assertTrue(validate_arguments("list_hosts", args))

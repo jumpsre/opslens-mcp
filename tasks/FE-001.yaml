@@ -8,6 +8,7 @@ depends_on:
 - BE-009
 - BE-010
 - BE-011
+- BE-013
 contracts:
 - contracts/python-api.md
 - contracts/tools.json

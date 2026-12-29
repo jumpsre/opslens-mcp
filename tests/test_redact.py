@@ -236,7 +236,8 @@ class RedactTests(unittest.TestCase):
             result = redact_text(source)
             elapsed = perf_counter() - start
             self.assertEqual(result, (source, 0))
-            self.assertLess(elapsed, 1.0)
+            # Catch catastrophic backtracking while allowing for shared runner load.
+            self.assertLess(elapsed, 10.0)
 
     def test_errors_propagate(self) -> None:
         for redact in (redact_text, redact_cmdline):

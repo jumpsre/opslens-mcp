@@ -5,7 +5,8 @@ from pathlib import Path
 from contracts.validate import SCHEMAS, load, validate
 from opslens.parsers import ParseError
 from opslens.parsers.cluster import (
-    HINTS, KNOWN_SOFTWARE, build_components, match_components, parse_secondary_addresses,
+    HINTS, KNOWN_SOFTWARE, Snapshot, build_components, match_components, parse_host_addresses,
+    parse_secondary_addresses, summarize,
 )
 from opslens.parsers.connections import parse_established
 from opslens.parsers.network import parse_ss
@@ -169,3 +170,79 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual(parse_secondary_addresses("1: lo inet 127.0.0.1/8 scope host lo"), ([], 0))
         with self.assertRaises(ParseError):
             parse_secondary_addresses("2: eth0 inet")
+
+
+class MiddlewareParserTests(unittest.TestCase):
+    def redis(self, count=1, connected=False):
+        rows = [{"pid": i, "ppid": 0, "comm": "redis-server", "unit": f"redis-{i}.service"}
+                for i in range(1, count + 1)]
+        listeners = [{"pid": r["pid"], "port": 6000 + r["pid"]} for r in rows]
+        peers = [self.connection(40000 + i, "127.0.0.1", 6001 + i, i)
+                 for i in range(1, count)] if connected else []
+        return Snapshot(rows, listeners, peers, [], "full")
+
+    @staticmethod
+    def connection(local, address, remote, pid=None):
+        return {"local_port": local, "remote_address": address, "remote_port": remote, "pid": pid}
+
+    def summary(self, truncated=False, **snapshots):
+        data, limited, _ = summarize(snapshots, dict.fromkeys(snapshots, "ok"))
+        self.assertEqual(limited, truncated)
+        self.assertEqual(validate(data, load(SCHEMAS / "tools/summarize_middleware.json")), [])
+        return data
+
+    def test_independent_and_connected(self):
+        data = self.summary(db=self.redis(2))
+        self.assertEqual(len(data["deployments"]), 2)
+        self.assertEqual(data["software"][0]["deployment_count"], 2)
+        for i, deployment in enumerate(data["deployments"], 1):
+            self.assertEqual(deployment["flags"], ["single_node", "no_clients_observed"])
+            self.assertEqual(deployment["nodes"][0]["units"], [f"redis-{i}.service"])
+        data = self.summary(db=self.redis(6, True))
+        group, = data["deployments"]
+        self.assertEqual((group["node_count"], group["host_count"]), (6, 1))
+        self.assertEqual(group["flags"], ["no_clients_observed", "co_located_instances"])
+
+    def test_postgres_family(self):
+        snapshot = self.redis()
+        snapshot.processes.extend([
+            {"pid": 7, "ppid": 9, "comm": "postgres", "unit": "session-1.scope"},
+            {"pid": 9, "ppid": 1, "comm": "postmaster", "unit": "postgres.service"},
+            {"pid": 5, "ppid": 7, "comm": "postgres", "unit": "user@1.service"},
+        ])
+        snapshot.listeners.append({"port": 5432, "pid": 9})
+        data = self.summary(db=snapshot)
+        self.assertEqual([s["name"] for s in data["software"]], ["postgres", "redis"])
+        node, = data["deployments"][0]["nodes"]
+        self.assertEqual(node, {"host_id": "db", "pids": [5, 7, 9], "units": ["postgres.service"],
+                                "listening_ports": [5432]})
+
+    def test_addresses_and_clients(self):
+        a, b = self.redis(), self.redis()
+        for i, snapshot in enumerate((a, b), 1):
+            snapshot.addresses, _ = parse_host_addresses(
+                f"2: eth0 inet 192.0.2.{i}/24 scope global\n3: docker0 inet 172.17.0.1/16 scope global\n"
+            )
+        a.peers = [self.connection(40000, "172.17.0.1", 6001, 1)]
+        a.peers.extend(self.connection(6001, addr, 41000 + i) for i, addr in enumerate((
+            "192.0.2.2", "192.0.2.2", "127.0.0.1", "192.0.2.1", "172.17.0.1", "203.0.113.1", "203.0.113.1"
+        )))
+        data = self.summary(b=b, a=a)
+        self.assertEqual(len(data["deployments"]), 2)
+        self.assertEqual(data["deployments"][0]["clients"], {
+            "in_scope_hosts": ["b"], "other_address_count": 2, "local_connection_count": 2,
+        })
+        self.assertNotIn("172.17.", str(data))
+        b.peers.append(self.connection(41111, "192.0.2.1", 6001, 1))
+        a.peers.append(self.connection(6001, "192.0.2.2", 41111))
+        group, = self.summary(b=b, a=a)["deployments"]
+        self.assertEqual(group["host_count"], 2)
+        self.assertEqual(group["clients"]["in_scope_hosts"], ["b"])
+
+    def test_limits(self):
+        data = self.summary(truncated=True, db=self.redis(201))
+        self.assertEqual(len(data["deployments"]), 200)
+        self.assertEqual(data["software"][0]["deployment_count"], 201)
+        group, = self.summary(truncated=True, db=self.redis(51, True))["deployments"]
+        self.assertEqual(group["node_count"], 51)
+        self.assertEqual(len(group["nodes"]), 50)

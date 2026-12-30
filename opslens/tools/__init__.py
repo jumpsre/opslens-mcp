@@ -3,6 +3,7 @@
 import pkgutil
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from importlib import import_module
 from typing import Any
@@ -38,6 +39,7 @@ class ToolContext:
     redactions: int = 0
     sudo_denied_until: dict[tuple[str, str], float] = field(default_factory=dict)
     clock: Callable[[], float] = time.monotonic
+    host_slot: Callable[[str], AbstractAsyncContextManager] | None = None
 
     async def run(self, entry_id: str, **params: Any) -> ExecResult:
         if self.host is None or entry_id.startswith("check."):
@@ -52,6 +54,8 @@ class ToolContext:
             self.sudo_denied_until.pop(key, None)
 
         command = {"entry": entry_id, "sudo": entry.sudo, "exit_code": None, "bytes_out": 0}
+        if self.host_slot is not None:
+            command["host_id"] = self.host.host_id
         self.commands.append(command)
         started = time.monotonic()
         try:

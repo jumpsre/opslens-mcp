@@ -47,6 +47,7 @@ class FakeTransport:
             "cron.users_sudo": result("EXAMPLE"),
             "ctr.docker_sudo": result("EXAMPLE"),
             "acct.lslogins_sudo": result("EXAMPLE"),
+            "acct.pwstatus_sudo": result("EXAMPLE"),
             "sudo.rules_sudo": result("EXAMPLE"),
             "ssh.effective_sudo": result("EXAMPLE"),
         }
@@ -70,8 +71,8 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.name for item in checks],
                          ["connect", "account", "groups", "home", "sudo-rules", "sudo-listeners",
                           "sudo-connections", "sudo-crontabs", "sudo-docker", "sudo-logins",
-                          "sudo-sudoers", "sudo-sshd", "log-groups"])
-        self.assertEqual([item.status for item in checks], ["PASS"] * 13)
+                          "sudo-pwstatus", "sudo-sudoers", "sudo-sshd", "log-groups"])
+        self.assertEqual([item.status for item in checks], ["PASS"] * 14)
         self.assertNotIn("EXAMPLE", repr(checks))
         self.assertEqual([call[0] for call in fake.calls], list(fake.responses))
         for key, host, kwargs in fake.calls:
@@ -87,7 +88,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listing.count(header), 1)
         commands = listing.partition(header)[2].strip()
         self.assertEqual(len(commands.splitlines()), 1)
-        self.assertEqual(len(commands.split(", ")), 19)
+        self.assertEqual(len(commands.split(", ")), 21)
         fake.responses["check.sudo_list"] = result(listing)
         checks = await check_host(inventory(self), "node", fake)
         self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
@@ -153,6 +154,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
             ("ctr.docker_sudo", "sudo-docker", "list_containers"),
             ("acct.lslogins_sudo", "sudo-logins", "get_accounts"),
+            ("acct.pwstatus_sudo", "sudo-pwstatus", "get_accounts"),
             ("sudo.rules_sudo", "sudo-sudoers", "get_sudo_rules"),
             ("ssh.effective_sudo", "sudo-sshd", "get_sshd_config"),
         ):
@@ -174,6 +176,16 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(next(c.status for c in checks if c.name == "sudo-listeners"), expected)
             fake.responses["net.listen_sudo"] = result()
         self.assertEqual(fake.argv.count(catalog.render("net.listen_sudo")), 2)
+
+    async def test_passwd_usage_error(self):
+        fake = FakeTransport()
+        fake.responses["acct.pwstatus_sudo"] = result("", 2, "EXAMPLE")
+        checks = await check_host(inventory(self), "node", fake)
+        check = next(c for c in checks if c.name == "sudo-pwstatus")
+        self.assertEqual((check.status, check.detail), ("PASS", "passwd -S -a not supported on this host"))
+        fake.responses["acct.pwstatus_sudo"] = result("", 127)
+        checks = await check_host(inventory(self), "node", fake)
+        self.assertEqual(next(c.status for c in checks if c.name == "sudo-pwstatus"), "FAIL")
 
     async def test_missing_security_programs(self):
         fake = FakeTransport()
@@ -226,7 +238,7 @@ class CheckExitTests(unittest.TestCase):
             "(ALL) ALL\nUser reader may run the following commands on node:\n"
             + sudo_rule("/bin/ss -H -lntup"),
             sudo_rule("ALL"),
-            sudo_rule("/sbin/lslogins -p -a --export"),
+            sudo_rule("/sbin/lslogins -p -a --export --time-format=iso"),
             sudo_rule("/usr/sbin/cvtsudoers -f json /etc/sudoers"),
             sudo_rule("/bin/sshd -T"), sudo_rule("/sbin/sshd -T -o EXAMPLE"),
             "(ALL) ALL", "(ALL : ALL) ALL", sudo_rule("ALL", run_as=""), sudo_rule("/bin/EXAMPLE"),

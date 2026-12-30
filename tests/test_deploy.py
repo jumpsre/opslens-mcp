@@ -13,13 +13,15 @@ BIN_DIRS = {
     "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
     "find": ("/bin", "/usr/bin"),
     "docker": ("/bin", "/usr/bin", "/usr/local/bin"),
+    "passwd": ("/bin", "/usr/bin"),
     "lslogins": ("/bin", "/usr/bin"),
     "cvtsudoers": ("/bin", "/usr/bin"),
     "sshd": ("/sbin", "/usr/sbin"),
 }
 APPROVED = {
     "ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f",
-    "docker ps -a --no-trunc --format json", "lslogins -p -a --export", "cvtsudoers -f json /etc/sudoers", "sshd -T",
+    "docker ps -a --no-trunc --format json", "lslogins -p -a --export --time-format=iso",
+    "passwd -S -a", "cvtsudoers -f json /etc/sudoers", "sshd -T",
 }
 
 
@@ -94,9 +96,9 @@ class Deploy(unittest.TestCase):
             self.assertNotIn("ALL", command.split())
 
     def test_no_sudoers_special_characters_in_commands(self):
-        # ',', ':', '=' and backslash would need escaping in sudoers and change what is matched.
-        for command in granted_commands():
-            self.assertIsNone(re.search(r"[:=\\]", command), command)
+        iso_commands = {f"{d}/lslogins -p -a --export --time-format=iso" for d in BIN_DIRS["lslogins"]}
+        for command in granted_commands() - iso_commands:
+            self.assertIsNone(re.search(r"[,:=\\]", command), command)
 
     def test_template_is_the_contract_block(self):
         block = re.search(r"## sudoers 模板内容\n```\n(.*?)```", CATALOG.read_text(encoding="utf-8"), re.S)

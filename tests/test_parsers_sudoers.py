@@ -28,7 +28,9 @@ class SudoersTests(unittest.TestCase):
         self.assertEqual(readonly["run_as"], ["root"])
         self.assertEqual(readonly["commands"], [
             "/sbin/sshd -T", "/usr/sbin/sshd -T",
-            "/bin/lslogins -p -a --export", "/usr/bin/lslogins -p -a --export",
+            "/bin/lslogins -p -a --export --time-format=iso",
+            "/usr/bin/lslogins -p -a --export --time-format=iso",
+            "/bin/passwd -S -a", "/usr/bin/passwd -S -a",
         ])
         self.assertEqual(data["unrestricted"], ["root", "%wheel"])
         self.assertEqual(data["nopasswd_unrestricted"], ["%wheel"])

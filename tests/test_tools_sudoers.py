@@ -19,7 +19,12 @@ class SudoTests(SecurityToolCase):
         self.assertEqual(data["nopasswd_unrestricted"], ["%wheel"])
         self.assertIn("!/usr/sbin/sshd -T", data["rules"][1]["commands"])
         self.assertEqual(data["rules"][2]["run_as"], ["root"])
-        self.assertEqual(len(data["rules"][2]["commands"]), 4)
+        self.assertEqual(data["rules"][2]["commands"], [
+            "/sbin/sshd -T", "/usr/sbin/sshd -T",
+            "/bin/lslogins -p -a --export --time-format=iso",
+            "/usr/bin/lslogins -p -a --export --time-format=iso",
+            "/bin/passwd -S -a", "/usr/bin/passwd -S -a",
+        ])
         self.assertEqual([sudo for _, sudo in self.calls], [True])
 
     async def test_aliases(self):

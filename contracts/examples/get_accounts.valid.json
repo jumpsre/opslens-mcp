@@ -10,6 +10,7 @@
   "redactions": 0,
   "data": {
     "password_status_available": true,
+    "password_empty_source": "passwd",
     "total_count": 3,
     "accounts": [
       {

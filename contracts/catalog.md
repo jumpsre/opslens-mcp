@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.5.1。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.6.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -114,7 +114,9 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 |---|---|---|---|---|
 | `acct.passwd` | `cat /etc/passwd` | 普通 | `get_accounts` | 全局可读，不含口令哈希 |
 | `acct.group` | `cat /etc/group` | 普通 | `get_accounts` | 取高权限组的成员 |
-| `acct.lslogins_sudo` | `lslogins -p -a --export` | **sudo** | `get_accounts` | 口令是否为空、是否锁定、修改与过期策略。只输出状态，不输出哈希。**不得以非 root 执行**：非 root 时它把读不到的口令显示为"空"，结果有误导性。被拒、`sudo=false` 或程序不存在（util-linux 低于 2.25）时口令状态字段为 `null` |
+| `acct.lslogins_sudo` | `lslogins -p -a --export --time-format=iso` | **sudo** | `get_accounts` | 口令是否锁定、修改日期与过期策略；在 util-linux 低于 2.38 的主机上还给出口令是否为空。只输出状态，不输出哈希。`--time-format=iso` 使修改日期为 `YYYY-MM-DD`（0.6.0 起；此前不带该选项，日期是无法解析的短格式）。**不得以非 root 执行**：非 root 时它把读不到的口令显示为"空"，结果有误导性。被拒、`sudo=false` 或程序不存在（util-linux 低于 2.25）时来自它的字段为 `null` |
+| `acct.lslogins_version` | `lslogins --version` | 普通 | `get_accounts` | 0.6.0 新增。输出形如 `lslogins from util-linux 2.39.3`。util-linux 2.38 起 `PWD-EMPTY` 的含义变了（空串与 `*`、`!` 无法区分），据此决定是否信任该列 |
+| `acct.pwstatus_sudo` | `passwd -S -a` | **sudo** | `get_accounts` | 0.6.0 新增。每个账户一行：账户名、状态（`P` 有口令、`NP` 无口令、`L` 锁定或不可用口令登录）及口令期限；不输出哈希。只在 `lslogins` 不能明确给出"是否为空"时执行（见 python-api.md）。仅 Debian 系的 `passwd`（shadow-utils）支持 `-a`；RHEL 系的 `passwd` 以用法错误退出，按 `UNSUPPORTED` 记缺口。`-S -a` 是查询模式，不接受用户名或其他选项，无法用来改口令 |
 | `sudo.rules_sudo` | `cvtsudoers -f json /etc/sudoers` | **sudo** | `get_sudo_rules` | 解析主文件及其包含的文件。被拒或 `sudo=false` → `PERMISSION_DENIED`；程序不存在（sudo 低于 1.8.23）→ `UNSUPPORTED` |
 | `ssh.effective_sudo` | `sshd -T` | **sudo** | `get_sshd_config` | sshd 的测试模式，输出最终生效的配置，不启动服务 |
 | `ssh.config_file` | `cat /etc/ssh/sshd_config` | 普通 | `get_sshd_config` | sudo 被拒或 `sudo=false` 时的退路；`source` 为 `file` 并记缺口。读不到（RHEL 系默认 0600）→ `PERMISSION_DENIED` |
@@ -210,17 +212,19 @@ Cmnd_Alias OL_CRON = /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool
 # M2：容器清单
 Cmnd_Alias OL_DOCKER = /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
 # M3：账户口令状态（只输出状态，不输出哈希）
-Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export, /usr/bin/lslogins -p -a --export
+Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export --time-format=iso, /usr/bin/lslogins -p -a --export --time-format=iso
+# M3：账户口令是否为空（Debian/Ubuntu；只输出状态字母，不输出哈希。RHEL 系的 passwd 不支持 -a，可删去这一条）
+Cmnd_Alias OL_PWSTATUS = /bin/passwd -S -a, /usr/bin/passwd -S -a
 # M3：全部 sudo 规则
 Cmnd_Alias OL_SUDOERS = /bin/cvtsudoers -f json /etc/sudoers, /usr/bin/cvtsudoers -f json /etc/sudoers
 # M3：sshd 生效配置（测试模式，不启动服务）
 Cmnd_Alias OL_SSHD = /sbin/sshd -T, /usr/sbin/sshd -T
 
-opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_SUDOERS, OL_SSHD
+opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_PWSTATUS, OL_SUDOERS, OL_SSHD
 ```
 规则：
 - 命令部分只列绝对路径加写死的完整参数；不使用通配符，不授权 `ALL` 命令。sudo 要求参数逐字相同，因此无法在这些命令后追加 `-exec`、`-o` 等任何参数。
 - 模板用 `Cmnd_Alias` 给每条命令起名（0.4.0 起；授权的命令与此前相同）。每条可独立删除：删掉别名定义并从规则行的列表中去掉名字，对应工具会降级并在结果中说明缺口，不影响其他工具。
 - `sudo -l` 的输出是别名展开后的命令，`check-host` 按展开后的命令比对。
-- 各命令的路径集合：`ss` 为 `/sbin`、`/bin`、`/usr/sbin`、`/usr/bin`；`find` 为 `/bin`、`/usr/bin`；`docker` 为 `/bin`、`/usr/bin`、`/usr/local/bin`；`lslogins`、`cvtsudoers` 为 `/bin`、`/usr/bin`；`sshd` 为 `/sbin`、`/usr/sbin`。
-- 新增 sudo 命令须经用户审批。审批记录：M1 的 `ss -H -lntup`（2026-12-29）；M2 的三条（2026-12-29）；M3 的三条（2026-12-29）。同日未获批准：`nft list ruleset`、`iptables-save`、`dnf -C -q updateinfo list --security`。
+- 各命令的路径集合：`ss` 为 `/sbin`、`/bin`、`/usr/sbin`、`/usr/bin`；`find` 为 `/bin`、`/usr/bin`；`docker` 为 `/bin`、`/usr/bin`、`/usr/local/bin`；`lslogins`、`cvtsudoers`、`passwd` 为 `/bin`、`/usr/bin`；`sshd` 为 `/sbin`、`/usr/sbin`。
+- 新增 sudo 命令须经用户审批。审批记录：M1 的 `ss -H -lntup`（2026-12-29）；M2 的三条（2026-12-29）；M3 的三条（2026-12-29）。0.6.0（2026-12-30）：新增 `passwd -S -a`；`lslogins -p -a --export` 改为 `lslogins -p -a --export --time-format=iso`（**已装旧模板的目标机须重装模板**，否则该条被 sudo 拒绝，口令状态降级为 `null`）。未获批准：`nft list ruleset`、`iptables-save`、`dnf -C -q updateinfo list --security`。

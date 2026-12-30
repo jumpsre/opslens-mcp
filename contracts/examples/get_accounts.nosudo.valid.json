@@ -9,13 +9,14 @@
   "gaps": [
     {
       "code": "PERMISSION_DENIED",
-      "detail": "sudo rule for 'lslogins -p -a --export' is not available; password status cannot be determined",
+      "detail": "sudo rule for 'lslogins -p -a --export --time-format=iso' is not available; password status cannot be determined",
       "field": "accounts[].password_empty"
     }
   ],
   "redactions": 0,
   "data": {
     "password_status_available": false,
+    "password_empty_source": null,
     "total_count": 3,
     "accounts": [
       {

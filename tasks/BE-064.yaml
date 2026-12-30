@@ -1,0 +1,109 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-064
+title: summarize_middleware：跨主机的中间件部署清单（契约 0.7.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing, security-check]
+risk: high
+approved_by: jumpsre
+depends_on: [BE-063]
+contracts: [contracts/python-api.md, contracts/tools.json, contracts/schemas/tools/summarize_middleware.json, contracts/errors.md]
+context_files: [contracts/examples/summarize_middleware.valid.json, docs/spec/12-security.md, docs/spec/11-data-persistence.md]
+description: |
+  实现第一个跨主机工具。规则逐条见 contracts/python-api.md "0.7.0 新增" 中的 "opslens.gateway" 六条与
+  "跨主机中间件汇总（summarize_middleware）"。这是授权路径上的改动，安全要求优先于代码简洁。
+
+  A. opslens/gateway.py（授权、限速、审计）
+     1. 授权：对 host_ids 中的每一台，做与单主机工具完全相同的判定（policy.authorize、调用方范围与工具组上限、
+        生效敏感级别下的 policy.tool_allowed，工具名按 summarize_middleware 判定，其可用性规则与 get_cluster_evidence 相同）。
+        **全部通过之后**才允许连接任何主机；任何一台不通过 → 整个调用 DENIED。
+        DENIED 的结果、耗时特征与单主机工具被拒时一致：不含主机名，不区分"不存在"与"无权限"，不指出第几台。
+        判定必须遍历完所有主机后再返回（不要在第一台失败时提前返回而使耗时随位置变化）。
+     2. 限速：一次调用消耗 len(host_ids) 次额度，要么全部扣除要么不扣（RateLimiter.allow 增加 cost 参数，默认 1，
+        在同一把锁内判断并登记；余量不足返回 RATE_LIMITED 且不扣除）。顺序与现在一致：参数校验 → 调用方存在 → 限速 → 授权。
+     3. 每台主机使用按调用方计算的生效主机配置（_effective_host），与单主机路径相同。
+     4. 审计：一条 audit_event，host_id 为空；commands 每项增加 host_id 键。单主机工具的 commands 不得出现该键。
+        参数原样记录 host_ids（主机名不是敏感内容，但被拒的调用同样要记录）。证据一条，host_id 为空。表结构不变。
+     5. 结果信封不含 host_id。
+     6. 取消与超时：整个调用 120 秒；被取消时的审计收尾行为与现有工具一致（CANCELLED）。
+  B. 执行（opslens/tools/cluster.py 或新模块）
+     - 对每台主机执行与 get_cluster_evidence 相同的目录条目，复用其采集与降级逻辑（不要复制一份匹配表）。
+     - 主机之间并行，同时不超过 4 台，并受 limits.global_concurrency 约束；同一主机的命令串行。
+     - sudo 被拒缓存按 (host_id, entry) 生效，与现有相同。
+     - 单台主机连不上、超时、命令失败：记入 hosts[].status，不影响其他主机；全部失败时按契约返回 TIMEOUT 或 UNAVAILABLE。
+     - 一台主机的异常不得使整个调用以 INTERNAL 结束，也不得把异常文本带进结果。
+  C. 汇总（opslens/parsers/cluster.py，纯函数，便于逐条测试）：实例、地址表、相连、部署、客户端、标志、software 汇总、
+     排序与上限，全部按契约。对端地址不得出现在结果的任何字段中。
+  D. opslens/policy.py：在工具可用性表中登记 summarize_middleware（与 get_cluster_evidence 相同）。
+  E. 测试（用假的 transport，按主机返回不同输出）：
+     - 授权：主机不存在 / 不在调用方范围 / cluster 组未开启 / 敏感级别不允许，分别放在 host_ids 的第一、中间、最后位置，
+       结果都是 DENIED，且 transport 一次都没有被调用；四种情况的返回内容逐字段相同（request_id 除外）。
+     - 限速：额度剩 3 时查 4 台被拒且额度不变；查 3 台成功后额度用尽。
+     - 审计：commands 带 host_id；被拒的调用有审计记录且 host_id 为空。
+     - 汇总：两台主机各一个 redis 且互相连接 → 1 个部署 2 个节点；同机两个独立 redis → 2 个部署；
+       同机 6 个互连的 redis → 1 个部署并带 co_located_instances；postgres 父子进程 → 1 个实例；
+       相同地址出现在两台主机（如 172.17.0.1）不参与归属；客户端三类计数；无 sudo 归属时的缺口；
+       一台不可达时 partial 与缺口；全部不可达时的错误码。
+     - 结果通过 contracts/schemas/tools/summarize_middleware.json；contracts/examples 的参数用例通过。
+  不要修改 opslens/server.py、opslens/server_http.py 及其测试（由 FE-033 处理）。
+acceptance:
+  - 描述 E 中列出的测试全部存在并通过
+  - gateway.TOOLS 含 29 个工具
+  - 单主机工具的行为、审计记录格式不变（现有 test_gateway*、test_audit* 不改预期即通过；确需调整的只限新增 cost 参数带来的签名变化）
+scope:
+  allow:
+    - opslens/gateway.py
+    - opslens/policy.py
+    - opslens/tools/**
+    - opslens/parsers/cluster.py
+    - opslens/audit.py
+    - tests/test_gateway.py
+    - tests/test_gateway_principals.py
+    - tests/test_gateway_multihost.py
+    - tests/test_policy.py
+    - tests/test_policy_principals.py
+    - tests/test_parsers_cluster.py
+    - tests/test_tools_cluster.py
+    - tests/test_tools_middleware.py
+    - tests/test_audit.py
+    - tests/test_audit_v2.py
+    - tests/fixtures/cluster/**
+  deny:
+    - contracts/**
+    - docs/spec/**
+    - opslens/server.py
+    - opslens/server_http.py
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway*.py"
+      timeout_sec: 900
+    - name: policy
+      run: python3 -m unittest discover -s tests -p "test_policy*.py"
+      timeout_sec: 300
+    - name: cluster-parsers
+      run: python3 -m unittest discover -s tests -p "test_parsers_cluster.py" -v
+      timeout_sec: 300
+    - name: tools
+      run: python3 -m unittest discover -s tests -p "test_tools_*.py"
+      timeout_sec: 600
+    - name: audit
+      run: python3 -m unittest discover -s tests -p "test_audit*.py"
+      timeout_sec: 300
+    - name: toolspec
+      run: python3 -m unittest discover -s tests -p "test_toolspec.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 2400
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

@@ -1,6 +1,6 @@
 # CLAUDE.md — opslens-mcp
 
-本项目使用 ccx（Claude Code + Codex 协同研发框架 v2.0.1）。
+本项目使用 ccx（Claude Code + Codex 协同研发框架 v2.0.2）。
 
 ## 角色
 你是主控：需求分析、架构、UI/UX 与设计系统、接口契约、前端实现、任务拆解与调度、代码审核、集成验收。后端实现交给 Codex，经由 `ccx` 调度，**不要直接运行 `codex exec`**。

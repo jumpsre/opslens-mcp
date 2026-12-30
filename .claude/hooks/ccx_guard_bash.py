@@ -44,6 +44,10 @@ PRODUCTION = {
     "pnpm": ({"publish"}, "package publish"),
     "yarn": ({"publish", "npm"}, "package publish"),
 }
+SSH_ARG_OPTS = set("bceilmopBDEFIJLOPQRSwW")
+SSH_LOCAL_OPTS = set("VQ")  # print version / query algorithms: ssh exits while parsing options, before any config
+# The hook sees text before shell expansion: only plain tokens can be trusted to reach ssh unchanged.
+SSH_PLAIN_TOKEN = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
 CLOUD_VERB = re.compile(r"^(delete|create|put|update|terminate|deploy|modify|remove|start|stop|run|set|apply|"
                         r"attach|detach|reboot|rm|mv|sync|add-iam|remove-iam)")
 
@@ -118,6 +122,26 @@ def strip_wrappers(seg: list[str]) -> list[str]:
         # Command names are case-insensitive on macOS's default filesystem (GIT == git).
         rest = [os.path.basename(rest[0].lstrip("\\")).lower()] + rest[1:]
     return rest
+
+
+def ssh_local_only(args: list[str]) -> bool:
+    """True if the options before the host include -V or -Q, which make ssh exit without connecting."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--" or not a.startswith("-") or a == "-" or not SSH_PLAIN_TOKEN.match(a):
+            return False
+        for k, letter in enumerate(a[1:], 1):
+            if letter in SSH_LOCAL_OPTS:
+                return True  # -Q's value needs no check: any value prints a list or fails, never connects
+            if letter in SSH_ARG_OPTS:
+                if k == len(a) - 1:
+                    i += 1  # the value is the next argument
+                    if i < len(args) and not SSH_PLAIN_TOKEN.match(args[i]):
+                        return False
+                break
+        i += 1
+    return False
 
 
 def branch_exists(root: Path, name: str) -> bool:
@@ -199,7 +223,8 @@ class Analyzer:
         elif cmd in ("aws", "gcloud", "az"):
             self.check_cloud(cmd, args)
         elif cmd == "ssh":
-            self.verdict.ask.append("remote host access requires explicit user approval")
+            if not ssh_local_only(args):
+                self.verdict.ask.append("remote host access requires explicit user approval")
         elif cmd in ("scp", "rsync") and any(re.match(r"^[^/\s]+:", a) for a in args if not a.startswith("-")):
             self.verdict.ask.append("copying to/from a remote host requires explicit user approval")
         elif cmd == "ccx" and args[:1] == ["approve"] or (cmd == "ccx" and "approve" in args[:3]):

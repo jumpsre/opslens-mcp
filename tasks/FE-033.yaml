@@ -1,0 +1,41 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-033
+title: 契约 0.7.0 的 Skill、文档与服务层测试同步（数据盘、中间件套数与单点）
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-064]
+contracts: [contracts/catalog.md, contracts/python-api.md, contracts/tools.json]
+description: |
+  skills/handover-review 增加 G 组检查（数据盘、中间件套数与冗余、单点），整改项按"问题、整改"写并注明观察时间；
+  architecture-review、routine-inspection 指向 summarize_middleware；README 工具表与数量（29）；CHANGELOG 新增未发布一节；
+  tests/test_server_http.py 中写死的工具数 27 改为 29。
+acceptance:
+  - 全量测试通过（test_docs、test_skills、test_server、test_server_http 在内）
+  - Skill 写明：连接是瞬时观察；复制/同步状态、集群健康为未验证；null 数量不是 0
+scope:
+  allow:
+    - skills/**
+    - README.md
+    - CHANGELOG.md
+    - docs/client-setup.md
+    - tests/test_docs.py
+    - tests/test_skills.py
+    - tests/test_server.py
+    - tests/test_server_http.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+    - opslens/**
+verify:
+  commands:
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 300
+    - name: skills
+      run: python3 -m unittest discover -s tests -p "test_skills.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

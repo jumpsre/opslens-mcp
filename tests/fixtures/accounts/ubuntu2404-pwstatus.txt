@@ -1,0 +1,5 @@
+root L 2026-02-10 0 99999 7 -1
+exampled L 02/10/2026 0 99999 7 -1
+example NP 2026-02-10 0 99999 7 -1
+example2 P
+directory NP

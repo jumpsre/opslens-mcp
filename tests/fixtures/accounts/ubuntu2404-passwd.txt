@@ -1,0 +1,4 @@
+root:x:0:0:root:/root:/bin/bash
+exampled:x:1:1::/usr/sbin:/usr/sbin/nologin
+example:x:1000:1000:Example,,,:/home/example:/bin/bash
+example2:x:1001:1001::/home/example2:/bin/bash

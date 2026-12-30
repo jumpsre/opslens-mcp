@@ -5,6 +5,7 @@ from contracts.validate import SCHEMAS, load, validate
 from opslens.parsers import ParseError
 from opslens.parsers.accounts import (
     NON_LOGIN_SHELLS, PRIVILEGED_GROUPS, build_accounts, parse_group, parse_lslogins, parse_passwd,
+    parse_lslogins_version, parse_pwstatus, password_flags,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "accounts"
@@ -26,9 +27,11 @@ class AccountsTests(unittest.TestCase):
 
                 passwd, a = parse_passwd(fixture("passwd"))
                 groups, b = parse_group(fixture("group"))
-                logins, c = parse_lslogins(fixture("lslogins"))
+                logins, c, discarded = parse_lslogins(fixture("lslogins"))
                 self.assertEqual((a, b, c), (0, 0, 0))
-                data = build_accounts(passwd, groups, logins)
+                self.assertFalse(discarded)
+                data = build_accounts(passwd, groups, logins, legacy=True)
+                self.assertEqual(data["password_empty_source"], "lslogins")
                 self.assertEqual(validate(data, schema), [])
                 self.assertTrue(data["password_status_available"])
                 self.assertEqual(data["total_count"], 3)
@@ -40,7 +43,7 @@ class AccountsTests(unittest.TestCase):
                 self.assertTrue(service["password_locked"])
                 self.assertEqual(root["password_max_days"], 99999)
                 if distro == "rocky8":
-                    self.assertEqual(root["password_last_change"], "Mar  1, 2026")
+                    self.assertEqual(root["password_last_change"], "2026-03-01")
                     self.assertEqual(data["privileged_groups"], {"root": ["root"], "wheel": [
                         "example", "example2",
                     ]})
@@ -51,8 +54,9 @@ class AccountsTests(unittest.TestCase):
                     self.assertEqual(data["privileged_groups"], {
                         "root": ["root"], "sudo": ["example"], "adm": ["example"],
                     })
-                    self.assertEqual(logins["example"], dict.fromkeys(("empty", "locked", "last_change",
-                                                                     "max_days")))
+                    self.assertEqual(logins["example"], dict.fromkeys((
+                        "empty", "locked", "denied", "last_change", "max_days",
+                    )))
 
     def test_unavailable_and_login_shells(self):
         shells = ["", "/bin/false", "sync", "/sbin/shutdown", "halt", "nologin", "/bin/bash"]
@@ -65,6 +69,41 @@ class AccountsTests(unittest.TestCase):
             for key in ("empty", "locked", "last_change", "max_days"):
                 self.assertIsNone(account["password_" + key])
 
+    def test_version_and_pwstatus(self):
+        self.assertEqual(parse_lslogins_version("lslogins from util-linux 2.39.3 3.0"), (2, 39))
+        self.assertIsNone(parse_lslogins_version("unknown 2"))
+        self.assertEqual(parse_pwstatus("bad\na P\nb L 02/10/2026\nc NP\nd X\na L"), {
+            "a": "L", "b": "L", "c": "NP",
+        })
+        for text in ("", "a", "a X"):
+            with self.assertRaises(ParseError):
+                parse_pwstatus(text)
+
+    def test_date_and_deny(self):
+        for date, expected in (("", None), ("1970-01-01", None), ("1970-01-02", "1970-01-02"),
+                               ("2026-03-01T12:00:00", "2026-03-01"), ("Mar  1", None)):
+            line = f'USER="example" PWD-EMPTY="0" PWD-LOCK="0" PWD-CHANGE="{date}" PWD-MAX=""'
+            rows, skipped, discarded = parse_lslogins(line)
+            self.assertEqual(skipped, 0)
+            self.assertEqual(discarded, bool(date and not expected))
+            self.assertEqual(rows["example"]["last_change"], expected)
+            self.assertIs(rows["example"]["denied"], False)
+            unknown = parse_lslogins(line + ' PWD-DENY=""')[0]["example"]
+            self.assertIsNone(unknown["denied"])
+            self.assertEqual(password_flags(unknown, False, None), (False, None))
+
+    def test_password_flags(self):
+        status = {"empty": True, "locked": False, "denied": False}
+        self.assertEqual(password_flags(status, True, None), (True, False))
+        self.assertEqual(password_flags(status, False, None), (None, None))
+        status["locked"] = True
+        self.assertEqual(password_flags(status, False, None), (False, True))
+        self.assertEqual(password_flags(status, False, "P"), (False, False))
+        self.assertEqual(password_flags(status, False, "NP"), (True, False))
+        status.update(empty=False, locked=False, denied=True)
+        for legacy in (True, False):
+            self.assertEqual(password_flags(status, legacy, None), (False, True))
+
     def test_invalid_rows(self):
         login = 'USER="example" PWD-EMPTY="1" PWD-LOCK="0" PWD-CHANGE="" PWD-MAX=""'
         for parse, good, bad in (
@@ -76,7 +115,7 @@ class AccountsTests(unittest.TestCase):
                 self.assertEqual(parse("")[1], 0)
                 with self.assertRaises(ParseError):
                     parse("\n".join(bad))
-                rows, count = parse("\n".join([good, *bad]))
+                rows, count, *_ = parse("\n".join([good, *bad]))
                 self.assertEqual(count, len(bad))
                 self.assertEqual(len(rows), 1)
         self.assertIs(parse_lslogins(login)[0]["example"]["empty"], True)

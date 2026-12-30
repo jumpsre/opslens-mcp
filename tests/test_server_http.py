@@ -305,7 +305,7 @@ class ToolsTest(unittest.TestCase):
     def test_tool_list_follows_the_callers_tool_groups(self):
         validate = contract()
         frozen = {t["name"]: t for t in json.loads((ROOT / "contracts" / "tools.json").read_text())["tools"]}
-        self.assertEqual(len(self.names("alice")), 27)
+        self.assertEqual(len(self.names("alice")), 29)
         bob = self.names("bob")
         self.assertEqual({frozen[name]["group"] for name in bob}, {"inventory", "resources"})
         self.assertNotIn("read_config", bob)
@@ -371,7 +371,7 @@ class ToolsTest(unittest.TestCase):
         init, tools, result = asyncio.run(run())
         self.assertEqual(init.serverInfo.name, "opslens")
         self.assertIn("read-only", init.instructions)
-        self.assertEqual(len(tools.tools), 27)
+        self.assertEqual(len(tools.tools), 29)
         self.assertTrue(all(tool.annotations.readOnlyHint for tool in tools.tools))
         self.assertEqual(result.structuredContent["data"]["hosts"][0]["host_id"], "app-01")
 
@@ -571,7 +571,7 @@ class TlsTest(unittest.TestCase):
     def test_verified_tls_round_trip(self):
         response = self.svc.post("alice", rpc("tools/list"))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.json()["result"]["tools"]), 27)
+        self.assertEqual(len(response.json()["result"]["tools"]), 29)
 
     def test_plaintext_and_old_protocols_are_refused(self):
         with self.assertRaises(httpx.HTTPError):

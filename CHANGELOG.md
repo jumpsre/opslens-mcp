@@ -48,6 +48,11 @@
 - systemd 单元与部署手册（`docs/deploy-http.md`）；接入手册增加 `authorized_keys` 的 `from=` 限制。
 - HTTP 服务层经独立对抗性审核：未发现认证绕过和并发身份串扰；发现并修复了停止服务时审计收尾丢失、静默连接耗尽连接数、日志注入等问题。
 
+### 只读账户真机测试后的修正（契约 v0.6.0）
+- **修复：`get_accounts` 在较新的系统上把几乎所有账户报为口令为空。** util-linux 2.38 起 `lslogins` 不再区分空口令与禁用口令登录（`*`、`!`）。现在按 `lslogins` 版本判断；Debian、Ubuntu 上用 `passwd -S -a` 准确判定；仍无法确定的账户 `password_empty` 为 `null` 并说明原因。
+- `password_last_change` 固定为 `YYYY-MM-DD`（此前是无法解析的短格式）；`password_locked` 统一表示"不能用口令登录"；新增 `password_empty_source`。
+- **sudoers 模板有变化，已部署的目标机须重装模板**：`lslogins -p -a --export` 改为 `lslogins -p -a --export --time-format=iso`；新增 `passwd -S -a`。共八条命令。
+
 ### 移除
 - v0.1 的采集器、HTTPS 网关、双中心报告及其测试和示例（保留在 git 历史，提交 `ff29578`）。
 

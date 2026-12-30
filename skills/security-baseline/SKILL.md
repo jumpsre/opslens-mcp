@@ -35,7 +35,7 @@ description: 用 OpsLens 只读工具对服务器做安全基线检查——账�
 | 项 | 判定 |
 |---|---|
 | A1 只有 root 的 UID 为 0 | `uid0_accounts` 多于一个 → 不通过 |
-| A2 没有空口令账户 | 任一账户 `password_empty` 为 `true` → 不通过（列出账户）；`password_status_available=false` → **无法判断**（需要 `lslogins` 的 sudo 规则） |
+| A2 没有空口令账户 | 任一账户 `password_empty` 为 `true` → 不通过（列出账户）；`password_status_available=false` → **无法判断**（需要 `lslogins` 的 sudo 规则）；有账户的 `password_empty` 为 `null` → 这些账户**无法判断**，列出账户并引用 `gaps` 中的原因（通常需要 `passwd -S -a` 的 sudo 规则 `OL_PWSTATUS`），其余账户照常判定。`password_locked=true` 只表示不能用口令登录，不代表账户被停用（仍可能用密钥登录） |
 | A3 服务账户不可登录 | `system=true` 且 `can_login=true` 的账户 → 逐个列出请用户确认（有些确需登录）。同时口令未锁定的优先提示 |
 | A4 高权限组成员合理 | `privileged_groups` 中 `wheel`/`sudo`/`admin`/`docker`/`disk`/`lxd` 的成员 → 列出请用户确认。`docker`、`disk`、`lxd` 组等同于 root，成员是普通业务账户 → 不通过 |
 | A5 口令有过期策略（如用户基线要求） | 可登录账户 `password_max_days` 为 99999 或 `null` → 按用户基线判定；无基线要求时只记录 |
@@ -135,7 +135,7 @@ description: 用 OpsLens 只读工具对服务器做安全基线检查——账�
 ## 无法判断
 | 主机 | 检查项 | 缺什么 | 怎样补上 |
 |---|---|---|---|
-<例：A2 空口令 —— 缺 lslogins 的 sudo 规则 —— 按接入手册在 sudoers 模板中保留 OL_LOGINS>
+<例：A2 空口令 —— 缺 lslogins 或 passwd -S -a 的 sudo 规则 —— 按接入手册在 sudoers 模板中保留 OL_LOGINS 与 OL_PWSTATUS>
 
 ## 检查结果总表
 | 检查项 | <主机1> | <主机2> | … |

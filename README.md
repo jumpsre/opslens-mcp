@@ -20,7 +20,7 @@
 
 1. **工具面没有写动作。** 没有执行任意命令的入口，模型不能提供主机地址、用户名或命令文本，只能给 `host_id` 和类型化参数。
 2. **命令目录是固定的。** 能在目标机上执行的全部命令列在 [contracts/catalog.md](contracts/catalog.md)，每条都是写死的参数数组，不含管道和重定向。实现与这份清单的一致性由测试强制。
-3. **目标机账户本身没有写权限。** 一个无特权的专用账户。sudo 规则只有七条参数写死的只读命令（监听端口、已建立连接、个人 crontab 文件清单、容器清单、账户口令状态、全部 sudo 规则、sshd 生效配置），每条可单独去掉，见 [deploy/sudoers.d/opslens-ro](deploy/sudoers.d/opslens-ro)。
+3. **目标机账户本身没有写权限。** 一个无特权的专用账户。sudo 规则只有八条参数写死的只读命令（监听端口、已建立连接、个人 crontab 文件清单、容器清单、账户口令状态、全部 sudo 规则、sshd 生效配置），每条可单独去掉，见 [deploy/sudoers.d/opslens-ro](deploy/sudoers.d/opslens-ro)。
 
 读文件另有一层**路径策略**：模型只能读你在配置里为每台主机放行的目录；专门存放密钥的文件（私钥、`shadow`、keystore、名字带 `secret` 的文件、`.ssh` 目录等）即使在放行目录里也一律拒绝；符号链接解析后再查一遍。路径不合规时不执行任何远程命令。规则见 [contracts/catalog.md](contracts/catalog.md) 的"路径策略"。
 
@@ -104,7 +104,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 - **安全类结果是侦察级信息。** 账户清单、sudo 授权、sshd 配置不是口令，但同样会进入大模型，生成的报告应按敏感材料保管。`metadata_only` 主机上这些工具不可用。
 - **日志内容不可信。** 日志里可能有外部请求写入的任意文本，包括针对模型的指令。工具只读，后果限于结论被误导；Skills 和服务说明都要求模型不执行其中的指令，但你仍应核对关键结论的证据（`opslens evidence show <编号>`）。
 - **只在 Ubuntu 24.04 上用真实数据验证过。** CentOS 7、RHEL 8/9 系、openEuler/麒麟的解析基于合成样例，未在真机验证。
-- **sudo 成功的路径未在真机验证。** 开发机没有免密 sudo 规则；七条 sudo 命令经 sudo 实际执行、`check-host` 解析真实的 `sudo -l` 输出，都还没有在按接入手册配置的目标机上跑过。
+- **sudo 路径只在一种发行版上验证过。** 按接入手册配置的只读账户与 sudoers 模板在 Ubuntu 24.04 上实测过六条 sudo 命令；`docker ps`、`passwd -S -a`、带 `--time-format=iso` 的 `lslogins` 经 sudo 的实际执行，以及其他发行版，还没有在真机上跑过。
 - **防火墙只知道服务是否在运行，不知道规则。** 读取规则需要的 sudo 命令未纳入本版本。不能据此判断某个端口是否受防护。
 - **补丁检查只支持 Debian/Ubuntu。** RHEL 系需要的 sudo 命令未纳入本版本；而且只看主机已有的包缓存，不刷新。
 - **集群取证是证据，不是结论。** OpsLens 不登录数据库和中间件，确认不了复制是否正常、能否自动切换。

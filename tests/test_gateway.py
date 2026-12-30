@@ -50,7 +50,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("list_hosts", TOOLS)
         self.assertIn("get_host_facts", TOOLS)
         self.assertIn("list_block_devices", TOOLS)
-        self.assertNotIn("summarize_middleware", TOOLS)
+        self.assertIn("summarize_middleware", TOOLS)
         await self.error("INVALID_ARGUMENT", {}, "EXAMPLE")
         await self.error("INVALID_ARGUMENT", {"host_id": "blocked", "subject": "EXAMPLE"})
         denied = await self.error("DENIED", {"host_id": "blocked"})

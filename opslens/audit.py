@@ -16,7 +16,7 @@ _VERSION = 2
 _AUTH_KEY_LIMIT = 10000
 _AUTH_WINDOW = 60
 _DAY = 86400
-_COMMAND_FIELDS = {"name", "entry", "sudo", "exit_code", "duration_ms", "bytes_out"}
+_COMMAND_FIELDS = {"host_id", "name", "entry", "sudo", "exit_code", "duration_ms", "bytes_out"}
 _SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL);

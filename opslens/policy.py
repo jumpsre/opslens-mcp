@@ -56,6 +56,8 @@ def authorize(
 
 
 def tool_allowed(sensitivity: str, tool: str) -> bool:
+    if tool == "summarize_middleware":
+        tool = "get_cluster_evidence"
     if sensitivity == "metadata_only":
         return tool in _METADATA_TOOLS
     if sensitivity == "restricted" and tool in ("read_journal", "read_log", "summarize_access_log"):
@@ -80,7 +82,9 @@ class RateLimiter:
         self._calls: dict[str, deque[float]] = {}
         self._lock = Lock()
 
-    def allow(self, subject: str, limit: int | None = None) -> bool:
+    def allow(self, subject: str, limit: int | None = None, cost: int = 1) -> bool:
+        if type(cost) is not int or cost < 1:
+            raise ValueError("Invalid cost")
         if limit is None:
             limit = self._limit
         elif type(limit) is not int or limit < 1:
@@ -90,7 +94,7 @@ class RateLimiter:
             calls = self._calls.setdefault(subject, deque())
             while calls and calls[0] <= now - 60:
                 calls.popleft()
-            if len(calls) >= limit:
+            if len(calls) + cost > limit:
                 return False
-            calls.append(now)
+            calls.extend([now] * cost)
             return True

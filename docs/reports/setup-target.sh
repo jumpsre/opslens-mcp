@@ -24,7 +24,7 @@ install -d -m 0700 -o opslens-ro -g opslens-ro /home/opslens-ro/.ssh
 echo "restrict,from=\"$NODE_IP\" \$(cat opslens_ro.pub)" > /home/opslens-ro/.ssh/authorized_keys
 chown opslens-ro:opslens-ro /home/opslens-ro/.ssh/authorized_keys
 chmod 0600 /home/opslens-ro/.ssh/authorized_keys
-echo "== sudoers 模板（七条写死参数的只读命令）"
+echo "== sudoers 模板（八条写死参数的只读命令）"
 visudo -cf opslens-ro.sudoers
 install -m 0440 -o root -g root opslens-ro.sudoers /etc/sudoers.d/opslens-ro
 sudo -l -U opslens-ro

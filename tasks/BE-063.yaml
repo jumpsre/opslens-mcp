@@ -1,0 +1,104 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-063
+title: list_block_devices 与 get_disk_usage 的 path（契约 0.7.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [CT-011]
+contracts: [contracts/catalog.md, contracts/python-api.md, contracts/tools.json, contracts/schemas/tools/list_block_devices.json, contracts/schemas/tools/get_disk_usage.json]
+context_files: [contracts/examples/list_block_devices.valid.json, contracts/examples/get_disk_usage.path.valid.json]
+description: |
+  M5 第一批的前半部分。规则见 contracts/python-api.md "0.7.0 新增" 一节与 contracts/catalog.md "M5 命令表"。
+  A. opslens/catalog/__init__.py：新增 disk.blockdev、disk.path_fs（均非 sudo）。disk.path_fs 的 {path} 用与 read_config 相同的
+     字符模式校验，但不经过允许目录检查、不先 realpath。
+  B. opslens/parsers/disk.py：lsblk -P 输出解析与 state / unused_candidates 判定（纯函数）；df -PT -B1 单路径输出解析
+     （取最后一行；Capacity 为 "-" 时 used_pct 为 0）。
+  C. 工具：新增 list_block_devices（放在 opslens/tools/ 下合适的模块）；get_disk_usage 在给了 path 时：
+     先用 opslens.pathpolicy.is_secret_path 检查拒绝清单（命中 → DENIED，与其他路径拒绝的错误形态一致，且不执行任何远端命令），
+     再执行 disk.path_fs；失败时 path_lookup 为 null 并记缺口。没给 path 时结果中不得出现 path_lookup 键。
+     list_block_devices 属 resources 组，各敏感级别可用（与 get_disk_usage 相同）；需要的话在 opslens/policy.py 的工具表中登记。
+  D. opslens/toolspec.py：
+     - get_disk_usage 的说明与 input_schema、新增 list_block_devices 与 summarize_middleware 两个 ToolSpec，均与 contracts/tools.json 逐字一致。
+       summarize_middleware 只加规格，不实现（由 BE-064 实现）；gateway.TOOLS 只含有处理函数的工具，所以它暂时不对外提供。
+     - validate_arguments 支持 uniqueItems，与 contracts/validate.py 的 check_arguments 判定一致。
+  E. 测试：tests/test_parsers_disk.py、tests/test_tools_resources.py、tests/test_toolspec.py（frozen 工具数改为 29）、
+     tests/test_catalog.py、tests/test_policy.py 等同步；样例放 tests/fixtures/disk/。
+
+  真实输出（Ubuntu 24.04，util-linux 2.39.3，普通用户）：
+    NAME="sda" KNAME="sda" PKNAME="" TYPE="disk" SIZE="107374182400" FSTYPE="" MOUNTPOINT="" RO="0" ROTA="1"
+    NAME="sda1" KNAME="sda1" PKNAME="sda" TYPE="part" SIZE="1048576" FSTYPE="" MOUNTPOINT="" RO="0" ROTA="1"
+    NAME="sda2" KNAME="sda2" PKNAME="sda" TYPE="part" SIZE="107371036672" FSTYPE="ext4" MOUNTPOINT="/" RO="0" ROTA="1"
+    NAME="sr0" KNAME="sr0" PKNAME="" TYPE="rom" SIZE="1073741312" FSTYPE="" MOUNTPOINT="" RO="0" ROTA="0"
+    NAME="loop0" KNAME="loop0" PKNAME="" TYPE="loop" SIZE="4096" FSTYPE="squashfs" MOUNTPOINT="/snap/bare/5" RO="1" ROTA="1"
+  这台机器上 unused_candidates 应为空（sda1 小于 1 GiB，sr0 是 rom）。
+  另需构造的样例（按同样格式）：一块未格式化的 500 GiB 数据盘（应为 unformatted 并列入候选）；一块有 xfs 但未挂载的盘
+  （formatted_unmounted，列入候选）；LVM：sdb → 物理卷 sdb1（FSTYPE="LVM2_member"）→ 逻辑卷 dm-0（NAME="vg-data" TYPE="lvm"，已挂载），
+  sdb 与 sdb1 为 has_children；活动的交换分区（MOUNTPOINT="[SWAP]"）；多路径设备同一 KNAME 两行、PKNAME 不同。
+  df 指定路径的真实输出：
+    Filesystem     Type     1-blocks        Used   Available Capacity Mounted on
+    /dev/sda2      ext4 105086115840 12713504768 86987284480      13% /
+  伪文件系统：
+    Filesystem     Type 1-blocks  Used Available Capacity Mounted on
+    proc           proc        0     0         0        - /proc
+  路径不存在：退出码 1，标准错误 "df: /nonexistent/x: No such file or directory"，标准输出为空。
+acceptance:
+  - 上述真实输出得到契约规定的结果，且通过 contracts/schemas/tools/list_block_devices.json
+  - 各构造样例的 state 与 unused_candidates 正确；超过 500 个设备截断并记 TRUNCATED
+  - get_disk_usage 不带 path 时结果与现在逐字节相同（无 path_lookup 键），执行的命令列表不变
+  - path 命中拒绝清单（如 /etc/shadow、/root/.ssh/id_rsa）返回 DENIED 且没有执行任何远端命令
+  - path 不存在时 path_lookup 为 null、有缺口、filesystems 仍返回
+  - TOOL_SPECS 与 tools.json 的 29 个 frozen 工具一致；uniqueItems 的判定与 check_arguments 一致（contracts/examples/*.args.json 全部通过）
+scope:
+  allow:
+    - opslens/catalog/__init__.py
+    - opslens/parsers/disk.py
+    - opslens/tools/**
+    - opslens/toolspec.py
+    - opslens/policy.py
+    - opslens/gateway.py
+    - tests/test_parsers_disk.py
+    - tests/test_tools_resources.py
+    - tests/test_tools_blockdev.py
+    - tests/test_toolspec.py
+    - tests/test_catalog.py
+    - tests/test_policy.py
+    - tests/test_gateway.py
+    - tests/fixtures/disk/**
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: disk-parsers
+      run: python3 -m unittest discover -s tests -p "test_parsers_disk.py" -v
+      timeout_sec: 300
+    - name: tools
+      run: python3 -m unittest discover -s tests -p "test_tools_*.py"
+      timeout_sec: 600
+    - name: toolspec
+      run: python3 -m unittest discover -s tests -p "test_toolspec.py" -v
+      timeout_sec: 300
+    - name: catalog
+      run: python3 -m unittest discover -s tests -p "test_catalog.py" -v
+      timeout_sec: 300
+    - name: policy
+      run: python3 -m unittest discover -s tests -p "test_policy*.py"
+      timeout_sec: 300
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway*.py"
+      timeout_sec: 600
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

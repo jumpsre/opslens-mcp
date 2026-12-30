@@ -171,3 +171,26 @@
 | F-7 | `password_last_change` 的值形如 `Feb10/09:00`、`09:00` | 次要。不是日期，模型无法据此判断口令多久没改 | `lslogins --export` 默认用"短时间格式"（当天只给时刻，当年不给年份）。需要 `--time-format=iso` 才是完整日期 |
 
 这两个问题在此前所有测试中都没有暴露，因为 `lslogins` 经 sudo 的真实输出今天第一次拿到。
+
+## 10. 契约 0.6.0 修复后的真机复测（同日）
+
+环境同第 9 节；187.3 升级到 `ccx/integration`（含 BE-061、FE-032），187.4 由用户重装了八条命令的 sudoers 模板。
+
+| 检查 | 结果 |
+|---|---|
+| 第 9 节的 24 项自动检查重跑 | PASS（24/24；检查脚本的"已批准命令"清单同步为八条） |
+| F-6：`get_accounts` 不再误报空口令 | PASS。51 个账户：`password_empty=true` 0 个；50 个为"非空、不能用口令登录"，1 个（`dell-coder`）为"有口令"。root 为 `false`/`true`。`password_empty_source=passwd`，无缺口 |
+| F-7：`password_last_change` 为 `YYYY-MM-DD` | PASS（如 root `2026-02-10`、`opslens-ro` `2026-12-30`） |
+| 目标机 `auth.log`：新的两条命令 `lslogins -p -a --export --time-format=iso`、`passwd -S -a` 经 sudo 以 root 执行；无被拒尝试 | PASS |
+| 目标机快照前后一致 | PASS |
+| `check-host` 对真实只读账户的输出（用户提供）：连接、账户、组、家目录、七条存在的 sudo 命令、日志组 | PASS |
+| `check-host` 的 `sudo-rules` | **FAIL（缺陷 F-8）** |
+
+### 新发现的缺陷
+
+| 编号 | 问题 | 影响 | 根因 |
+|---|---|---|---|
+| F-8 | `check-host` 对按模板正确配置的主机报 `sudo-rules FAIL Sudo rule outside approved catalog` | 主要（仅影响接入检查，不影响工具）。管理员照手册做完会看到一条 FAIL | `sudo -l` 把命令参数中的 `=` 输出为 `\=`（`--time-format\=iso`），比对时没有去掉转义。0.6.0 之前的命令不含需要转义的字符，所以这是 F-7 的修复引入的；样例是按未转义形式构造的 |
+| F-9 | 没装 docker 的主机上 `sudo-docker` 显示 `WARN Sudo denied` | 次要，提示有误导性 | 程序不存在时 sudo 无法把命令解析到模板中的任何路径，按"无规则"处理并要求口令，与规则缺失无法区分 |
+
+仍为 NOT RUN：`sudo docker ps`（无 docker）；RHEL 系上 `passwd -S -a` 的用法错误路径；util-linux 低于 2.38 的旧语义路径；其他发行版。

@@ -71,7 +71,7 @@ after, sudo_after = target(SNAP), int(target(SUDO_LINES).strip() or 0)
 rec("read-only: target snapshot identical before and after", before == after and len(before) > 100, f"{len(before.splitlines())} lines")
 lines = target("grep -a 'sudo:.*opslens-ro' /var/log/auth.log | tail -n %d" % max(sudo_after - sudo_before, 1)).splitlines() if sudo_after > sudo_before else []
 cmds = sorted({re.sub(r"^/\S*/", "", m.group(1)).strip() for l in lines if (m := re.search(r"COMMAND=(.*)$", l))})
-APPROVED = {"ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f", "docker ps -a --no-trunc --format json", "lslogins -p -a --export", "cvtsudoers -f json /etc/sudoers", "sshd -T"}
+APPROVED = {"ss -H -lntup", "ss -H -tnp state established", "find /var/spool/cron -type f", "docker ps -a --no-trunc --format json", "lslogins -p -a --export --time-format=iso", "passwd -S -a", "cvtsudoers -f json /etc/sudoers", "sshd -T"}
 rec("target's auth log: opslens-ro ran through sudo only approved commands, as root", bool(cmds) and set(cmds) <= APPROVED and all("USER=root" in l for l in lines if "COMMAND=" in l), cmds)
 rec("target's auth log: no refused sudo attempt by opslens-ro", not [l for l in lines if "NOT" in l or "a password is required" in l or "not allowed" in l], f"{sudo_after - sudo_before} new sudo lines")
 log = node("journalctl -u opslens --no-pager --since '@%d' -o cat" % int(t_start - 2))

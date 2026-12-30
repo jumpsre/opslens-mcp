@@ -1,0 +1,51 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-062
+title: check-host：sudo -l 输出中的反斜杠转义；docker 缺失时的提示
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [BE-061]
+contracts: [contracts/catalog.md]
+context_files: [docs/reports/integration-2026-12-30-m4.md]
+description: |
+  真机复测（报告第 10 节 F-8、F-9）。
+  A. opslens/checkhost.py 的 _sudo_rules：真实的 `sudo -n -l` 把命令参数里的特殊字符加反斜杠输出，例如
+       /bin/lslogins -p -a --export --time-format\=iso, /usr/bin/lslogins -p -a --export --time-format\=iso, /bin/passwd -S -a
+     目前逐条与 _ALLOWED 比对前没有去转义，按模板正确配置的主机被判为 "Sudo rule outside approved catalog"。
+     修正：先按逗号切分（保持现状：被转义的逗号 `\,` 不得当作分隔符以外的东西放行，含 `\,` 的条目应判为不通过），
+     再把每条命令里的 `\X` 还原为 `X` 后比对。还原后必须与 _ALLOWED 中某条完全相同才通过。
+     真实输出片段（非终端执行时不折行）：
+       User opslens-ro may run the following commands on host:
+           (root) NOPASSWD: /sbin/ss -H -lntup, /bin/ss -H -lntup, /bin/lslogins -p -a --export --time-format\=iso, /bin/passwd -S -a, /sbin/sshd -T
+     测试样例里凡是含 --time-format=iso 的 sudo -l 输出都要改成带反斜杠的真实形式；另加一条未转义形式也通过的用例。
+  B. _sudo_access：program 为 docker 且 sudo 被拒时，detail 改为
+     "Sudo denied or Docker not installed, list_containers will use reduced access"（sudo 在程序不存在时同样要求口令，二者无法区分）。
+     其他程序的提示不变。
+acceptance:
+  - 含 `--time-format\=iso` 的完整模板输出得到 sudo-rules PASS
+  - 含模板之外命令、含 `\,`、或还原后不在目录中的输出仍为 FAIL
+  - docker 被拒时的新提示有测试
+scope:
+  allow:
+    - opslens/checkhost.py
+    - tests/test_checkhost.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: checkhost
+      run: python3 -m unittest discover -s tests -p "test_checkhost.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

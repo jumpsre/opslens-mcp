@@ -130,3 +130,44 @@
 - 证书为自签；目标机与运维节点同为 Ubuntu 24.04。
 
 消除的 NOT RUN 项：Claude Code 的 HTTP 注册命令（已实测可连接）；从源码包在另一台机器上全新安装。
+
+## 9. 追加：只读账户 + sudoers 模板 + systemd 部署实测
+
+用户在 187.3 上以 root 执行了正式部署脚本（[`setup-node.sh`](setup-node.sh)：服务账户 `opslens`、`/opt/opslens`、systemd 单元），在 187.4 上创建了 `opslens-ro` 并安装 sudoers 模板（[`setup-target.sh`](setup-target.sh)；`authorized_keys` 带 `restrict,from="192.168.187.3"`）。第一段脚本首次执行时因我漏写 `sudo` 失败一次，修正后通过。
+
+```
+开发机（客户端）──HTTPS──> 187.3（systemd 服务，账户 opslens）──SSH 以 opslens-ro──> 187.4（sudoers 模板）
+```
+
+脚本：[`realhost-2026-12-30-readonly.py`](realhost-2026-12-30-readonly.py)。**24 项检查全部 PASS**，但人工核对结果时发现两个产品缺陷（见下）。
+
+| 检查 | 结果 |
+|---|---|
+| 27 个工具全部返回符合契约的结果；仅有的两个错误是预期的（目标机无 docker；syslog 不是访问日志） | PASS |
+| `sudo ss -H -lntup`：24 条监听与目标机 `ss` 行数一致，TCP 监听全部归属到进程 | PASS |
+| `sudo ss -H -tnp state established`：连接归属为 `full` | PASS |
+| `sudo find /var/spool/cron -type f`：个人 crontab 清单可用（为空） | PASS |
+| `sudo lslogins -p -a --export`：口令状态可用；结果中无口令哈希 | PASS（但见缺陷 F-6、F-7） |
+| `sudo cvtsudoers -f json /etc/sudoers`：返回规则，含 `opslens-ro` 的命令 | PASS |
+| `sudo sshd -T`：`source=effective`，36 个键 | PASS |
+| 集群取证的归属为 `full`；journal 经 `systemd-journal` 组可读；syslog 经 `adm` 组可读 | PASS |
+| PID 1 的打开文件数对非 root 账户不可得，有缺口说明 | PASS |
+| `/etc/shadow`、主机私钥被路径策略拒绝；`/etc/sudoers` 因文件权限读不到 | PASS |
+| 受限调用方的范围、敏感级别、越权拒绝；无令牌 401 | PASS |
+| 只读：目标机快照（`/tmp`、`/var/tmp`、`/etc`、`/etc/sudoers.d`、`/etc/ssh` 的修改时间与若干文件校验值）前后一致 | PASS |
+| **目标机自己的 `auth.log`**：`opslens-ro` 经 sudo 执行的只有已批准的命令（6 条，另一条 `docker ps` 因无 docker 未产生记录），全部以 root 身份；没有被拒绝的 sudo 尝试 | PASS |
+| systemd 单元：以 `opslens` 账户运行，`NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome` 生效，无重启；加固下 27 个工具（含 SSH 子进程）工作正常 | PASS |
+| systemd 下的服务日志：只有固定字段，无令牌、无堆栈 | PASS |
+
+由此消除的 NOT RUN 项：七条 sudo 命令中的六条经 sudo 实际成功；真实只读账户上的表现；systemd 单元实际安装运行；从源码包全新安装。
+
+仍为 NOT RUN：`check-host` 对真实 `sudo -l` 的解析结果（需以服务账户执行，输出在用户终端里，我没有看到）；`sudo docker ps`（目标机无 docker）；运维节点上的审计库内容（只有服务账户可读）；`from=` 限制的反向验证（需要在别处持有私钥）；`systemctl stop` 时的收尾（需要 root）；其他发行版。
+
+### 发现的缺陷
+
+| 编号 | 问题 | 影响 | 根因 |
+|---|---|---|---|
+| F-6 | `get_accounts` 把 51 个账户中的绝大多数（含 root、daemon、sshd、`opslens-ro`）报告为 `password_empty=true` | **主要。** 安全基线报告会写出"root 等几十个账户口令为空"，这是错的：这些账户在 shadow 中是 `*` 或 `!`，根本不能用口令登录 | util-linux 2.38 起，`lslogins` 的 `PWD-EMPTY` 含义从"口令字段为空串"变成了"没有可用的口令哈希"（去掉前导 `!`、`*` 后为空即为真），空串与 `*`、`!` 的输出完全相同、无法区分。2.37 及更早只对空串报真。已核对 2.32.1、2.34 至 2.37.4（旧语义）与 2.38.1、2.39.3、2.40.2、2.41（新语义）的源码。Ubuntu 24.04 是 2.39.3。我在契约里按旧语义定义了字段，样例是合成的，所以测试全绿 |
+| F-7 | `password_last_change` 的值形如 `Feb10/09:00`、`09:00` | 次要。不是日期，模型无法据此判断口令多久没改 | `lslogins --export` 默认用"短时间格式"（当天只给时刻，当年不给年份）。需要 `--time-format=iso` 才是完整日期 |
+
+这两个问题在此前所有测试中都没有暴露，因为 `lslogins` 经 sudo 的真实输出今天第一次拿到。

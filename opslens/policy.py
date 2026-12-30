@@ -11,7 +11,7 @@ from .toolspec import TOOL_SPECS
 
 _SENSITIVITY_ORDER = ("standard", "restricted", "metadata_only")
 _METADATA_TOOLS = {
-    "list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage",
+    "list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage", "list_block_devices",
     "get_firewall_status", "get_pending_updates",
     "get_kernel_params", "get_io_stats", "get_network_config",
 }

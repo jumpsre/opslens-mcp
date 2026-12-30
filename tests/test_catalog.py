@@ -15,7 +15,7 @@ class CatalogTests(unittest.TestCase):
         for line in CATALOG.read_text(encoding="utf-8").splitlines():
             if line.startswith("## "):
                 in_commands = line.startswith(
-                    ("## M1 命令表", "## M2 命令表", "## M3 命令表", "## 接入检查命令")
+                    ("## M1 命令表", "## M2 命令表", "## M3 命令表", "## M5 命令表", "## 接入检查命令")
                 )
             if in_commands and line.startswith("| `"):
                 entry_id, command, privilege = [cell.strip() for cell in line.split("|")[1:4]]
@@ -44,7 +44,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_file_arguments(self) -> None:
         for path in ("/etc/.config@a+b,c:=d", "/" + "a" * 255):
-            for key in ("file.realpath", "file.stat", "file.head", "file.tail"):
+            for key in ("file.realpath", "file.stat", "file.head", "file.tail", "disk.path_fs"):
                 self.assertEqual(render(key, path=path)[-2:], ("--", path))
             self.assertEqual(
                 render("dir.list", path=path),
@@ -55,8 +55,9 @@ class CatalogTests(unittest.TestCase):
             "/etc/../etc/shadow", "/etc/x;id", "/etc/$(id)", "-maxdepth", "/etc/a b", "/etc/x\n",
             "/etc/a\nb", "/etc/./x", "/etc/..", "/", "/" + "a" * 256, None,
         ):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                render("dir.list", path=path)
+            for key in ("dir.list", "disk.path_fs"):
+                with self.subTest(path=path, key=key), self.assertRaises(ValueError):
+                    render(key, path=path)
         for name in ("job.1-test_a", "a" * 100):
             path = "/etc/cron.d/" + name
             self.assertEqual(render("cron.read", cron_file=path)[-2:], ("--", path))

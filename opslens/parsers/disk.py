@@ -1,6 +1,8 @@
 """Join byte, inode and mount snapshots by mount point."""
 
 import re
+from dataclasses import dataclass
+from typing import Any
 
 from .host import ParseError, lines, uint
 
@@ -32,19 +34,29 @@ def _percent(token: str) -> int:
     return value
 
 
+def _filesystem(parts: list[str], *, allow_dash: bool = False) -> dict[str, str | int]:
+    source, fstype, size, used, avail, percent, mount = parts
+    return {
+        "mount": mount,
+        "source": source,
+        "fstype": fstype,
+        "size_bytes": uint(size),
+        "used_bytes": uint(used),
+        "avail_bytes": uint(avail),
+        "used_pct": 0 if allow_dash and percent == "-" else _percent(percent),
+    }
+
+
 def parse_df(text: str) -> list[dict[str, str | int]]:
-    return [
-        {
-            "mount": mount,
-            "source": source,
-            "fstype": fstype,
-            "size_bytes": uint(size),
-            "used_bytes": uint(used),
-            "avail_bytes": uint(avail),
-            "used_pct": _percent(percent),
-        }
-        for source, fstype, size, used, avail, percent, mount in _rows(text, 7)
-    ]
+    return [_filesystem(parts) for parts in _rows(text, 7)]
+
+
+def parse_path_fs(text: str, path: str) -> dict[str, Any]:
+    parts = lines(text)[-1].split(maxsplit=6)
+    if len(parts) != 7 or not parts[-1].startswith("/"):
+        raise ParseError("Invalid df row")
+    row = _filesystem(parts, allow_dash=True)
+    return {"path": path, **row, "on_root_filesystem": row["mount"] == "/"}
 
 
 def parse_df_inodes(text: str) -> Inodes:
@@ -93,3 +105,94 @@ def merge_filesystems(
             "read_only": mounts.get(mount),
         })
     return result
+
+
+_KNAME = re.compile(r"[A-Za-z0-9_.:+-]{1,64}")
+_PAIR = re.compile(r'([A-Z]+)="([^"\0]*)"(?:\s+|$)')
+_COLUMNS = frozenset("NAME KNAME PKNAME TYPE SIZE FSTYPE MOUNTPOINT RO ROTA".split())
+_FLAGS = {"0": False, "1": True}
+
+
+@dataclass
+class BlockDevices:
+    data: dict[str, Any]
+    skipped: bool
+    truncated: bool
+
+
+def _block_row(row: str) -> dict[str, Any]:
+    fields = {}
+    pos = 0
+    while pos < len(row):
+        match = _PAIR.match(row, pos)
+        if not match or match[1] in fields:
+            raise ParseError("Invalid lsblk pair")
+        fields[match[1]] = match[2]
+        pos = match.end()
+    if fields.keys() != _COLUMNS:
+        raise ParseError("Unexpected lsblk columns")
+    key, parent = fields["KNAME"], fields["PKNAME"]
+    if not _KNAME.fullmatch(key) or (parent and not _KNAME.fullmatch(parent)):
+        raise ParseError("Invalid kernel device name")
+    if not fields["NAME"] or not fields["TYPE"]:
+        raise ParseError("Missing device name or type")
+    return {
+        "name": fields["NAME"],
+        "kname": key,
+        "parents": [parent] if parent else [],
+        "type": fields["TYPE"].lower(),
+        "size_bytes": uint(fields["SIZE"]),
+        "fstype": fields["FSTYPE"] or None,
+        "mountpoint": fields["MOUNTPOINT"] or None,
+        "read_only": _FLAGS.get(fields["RO"]),
+        "rotational": _FLAGS.get(fields["ROTA"]),
+    }
+
+
+def _state(device: dict[str, Any], parents: set[str]) -> str:
+    if device["mountpoint"] == "[SWAP]":
+        return "swap"
+    if device["mountpoint"]:
+        return "mounted"
+    if device["kname"] in parents:
+        return "has_children"
+    return "formatted_unmounted" if device["fstype"] else "unformatted"
+
+
+def parse_lsblk(text: str) -> BlockDevices:
+    devices: dict[str, dict[str, Any]] = {}
+    parents: set[str] = set()
+    skipped = truncated = False
+    for row in text.splitlines():
+        if not row.strip():
+            continue
+        try:
+            device = _block_row(row.strip())
+        except ParseError:
+            skipped = True
+            continue
+        key = device["kname"]
+        merged = devices.setdefault(key, device)
+        for parent in device["parents"]:
+            if parent != key:
+                parents.add(parent)
+            if parent not in merged["parents"]:
+                if len(merged["parents"]) == 64:
+                    truncated = True
+                else:
+                    merged["parents"].append(parent)
+    if not devices:
+        raise ParseError("No valid block devices")
+
+    # Children beyond the display limit still disqualify their parents.
+    visible = list(devices.values())[:500]
+    candidates = []
+    for device in visible:
+        state = device["state"] = _state(device, parents)
+        if state == "swap":
+            device["mountpoint"] = None
+        if (state in ("formatted_unmounted", "unformatted") and device["type"] not in ("loop", "rom")
+                and device["size_bytes"] >= 1 << 30 and not device["read_only"]):
+            candidates.append(device["kname"])
+    data = {"total_count": len(devices), "devices": visible, "unused_candidates": candidates}
+    return BlockDevices(data, skipped, truncated or len(devices) > 500)

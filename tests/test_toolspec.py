@@ -19,7 +19,7 @@ class ToolSpecTests(unittest.TestCase):
             tool["name"]: {key: tool[key] for key in fields}
             for tool in manifest["tools"] if tool["status"] == "frozen"
         }
-        self.assertEqual(len(expected), 27)
+        self.assertEqual(len(expected), 29)
         self.assertEqual({key: asdict(spec) for key, spec in TOOL_SPECS.items()}, expected)
 
     def test_argument_examples(self) -> None:
@@ -43,6 +43,9 @@ class ToolSpecTests(unittest.TestCase):
             properties = spec.input_schema["properties"]
             patterns = {key: samples[key] for key, rule in properties.items() if "pattern" in rule}
             args = {**patterns, "pid": 1} if tool == "get_process_detail" else patterns
+            if "host_ids" in properties:
+                args = {"host_ids": ["app-01"]}
+                self.assertTrue(validate_arguments(tool, {"host_ids": ["app-01\n"]}))
             self.assertEqual(validate_arguments(tool, args), [], tool)
             for key, value in patterns.items():
                 with self.subTest(tool=tool, field=key):

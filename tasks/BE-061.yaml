@@ -29,6 +29,7 @@ description: |
      ("acct.pwstatus_sudo", "sudo-pwstatus", "get_accounts")。passwd 以用法错误退出（RHEL 系不支持 -a：退出码非零、
      不是 sudo 被拒、不是 127）时该检查为 PASS，detail 为 "passwd -S -a not supported on this host"。
   E. deploy/sudoers.d/opslens-ro：与 contracts/catalog.md "sudoers 模板内容" 逐字一致（OL_LOGINS 改命令，新增 OL_PWSTATUS）。
+  G. opslens/toolspec.py：get_accounts 的说明文字与 contracts/tools.json 逐字一致（test_toolspec 会比对）。
   F. 测试与样例。旧样例是合成的且与真实格式不符，允许并要求修改下列测试与样例中写死的旧命令、旧字段预期：
      tests/test_parsers_accounts.py、tests/test_tools_accounts.py、tests/test_checkhost.py、tests/test_deploy.py、
      tests/test_parsers_sudoers.py、tests/test_catalog.py、tests/e2e/test_loopback_m3.py、tests/fixtures/accounts/**、
@@ -56,6 +57,7 @@ scope:
     - opslens/parsers/accounts.py
     - opslens/tools/accounts.py
     - opslens/checkhost.py
+    - opslens/toolspec.py
     - deploy/sudoers.d/opslens-ro
     - tests/test_parsers_accounts.py
     - tests/test_tools_accounts.py
@@ -63,6 +65,8 @@ scope:
     - tests/test_deploy.py
     - tests/test_parsers_sudoers.py
     - tests/test_catalog.py
+    - tests/test_tools_sudoers.py
+    - tests/test_toolspec.py
     - tests/e2e/test_loopback_m3.py
     - tests/fixtures/accounts/**
     - tests/fixtures/sudoers/**
@@ -94,6 +98,12 @@ verify:
       timeout_sec: 300
     - name: sudoers
       run: python3 -m unittest discover -s tests -p "test_parsers_sudoers.py" -v
+      timeout_sec: 300
+    - name: toolspec
+      run: python3 -m unittest discover -s tests -p "test_toolspec.py" -v
+      timeout_sec: 300
+    - name: sudoers-tool
+      run: python3 -m unittest discover -s tests -p "test_tools_sudoers.py" -v
       timeout_sec: 300
     - name: baseline
       run: python3 -m unittest discover -s tests -p "test_baseline.py" -v

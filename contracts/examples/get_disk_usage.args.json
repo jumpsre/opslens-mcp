@@ -3,6 +3,10 @@
   "valid": [
     {
       "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/lib/mysql"
     }
   ],
   "invalid": [
@@ -16,6 +20,18 @@
     {},
     {
       "host_id": "app-01\n"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/lib/../etc"
+    },
+    {
+      "host_id": "app-01",
+      "path": "var/lib/mysql"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/data; id"
     }
   ]
 }

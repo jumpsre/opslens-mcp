@@ -36,6 +36,13 @@
 ### M4 可选增强（按需启动）
 - HTTPS 多人网关与按人授权；ForceCommand 加固模式（沿用初版采集器思路）；堡垒机 ProxyJump；对接监控历史数据；`mcp` 2.x 迁移评估。
 
+### M5 交维整改所需的证据（用户已批准第一批）
+来源：用户提供的一份交维整改清单（数据盘未挂载、多套 redis、rabbitmq 单点空跑、主从同步失败、单点 postgresql、应用与 minio 单节点）。
+
+- **第一批（契约 0.7.0）**：`list_block_devices`、`get_disk_usage` 的 `path`、`summarize_middleware`；`handover-review` Skill 增加数据盘、中间件套数与冗余、单点三类检查。不新增 sudo 命令，不涉及凭据。
+- **第二批（未批准，待设计）**：中间件自身的状态查询（redis 复制与集群拓扑、mariadb 复制与 Galera 状态等）。需要先由用户决定：中间件只读账号与口令的保管方式、是否批准 `rabbitmqctl cluster_status` 的 sudo 命令、先做哪几种。
+- 不做：通用 shell。用户 2026-12-30 讨论后决定继续走固定命令目录。
+
 ## 任务索引（来源：tasks/*.yaml，由 `ccx plan` 生成后粘贴或引用）
 M1 共 17 张。M2、M3 在各自里程碑开始、契约补充后拆解。
 

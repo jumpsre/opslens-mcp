@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.6.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.7.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -447,3 +447,59 @@ def configure_logging(stream=None) -> None
 - **TLS**：最低 TLS 1.2；TLS 1.2 只启用 ECDHE 密钥交换与 AEAD 套件（`ECDHE+AESGCM:ECDHE+CHACHA20`）；TLS 1.3 套件不受限。
 - **日志**：每个请求一行，字段固定：时间、来源、方法、路径类别、状态码、调用方。方法不在常见方法之列记 `other`；路径类别只有 `/mcp`、`/healthz`、`other` 三种，**不写原始路径**（原始路径由调用方控制，可用于伪造日志行）。没有发出应答的请求状态码记 499。日志处理器只放行 `opslens` 与 HTTP 服务器自身的记录；MCP SDK 的日志（会带上被拒消息的内容）一律不输出。
 - **连接数**：同时最多 200 个连接；超过时由 HTTP 服务器应答 503。按来源的连接限制不在本模块内，由网络层负责（见 `docs/deploy-http.md`）。
+
+## 0.7.0 新增（M5 第一批：数据盘与中间件清单）
+
+不新增 sudo 命令，不涉及凭据。工具总数 29。
+
+### `opslens.toolspec`
+- `validate_arguments` 支持 `uniqueItems`（与 `contracts/validate.py` 一致）。
+
+### `opslens.gateway`
+- `summarize_middleware` 是第一个跨主机工具，参数是 `host_ids` 而不是 `host_id`。内部如何组织由实现决定，对外须满足：
+  1. **授权**：`host_ids` 中每一台都必须通过与 `get_cluster_evidence` 相同的授权判定（主机存在、在调用方范围内、`cluster` 工具组开启、敏感级别允许）。任何一台不通过，整个调用返回 `DENIED`，不指出是哪一台，也不连接任何主机。
+  2. **限速**：一次调用按 `host_ids` 的台数计入每分钟调用数；余量不足时整个调用 `RATE_LIMITED`。
+  3. **执行**：主机之间并行，同时不超过 4 台且受 `limits.global_concurrency` 约束；同一主机的命令仍串行。整个调用的时限为 120 秒，到时仍未返回的主机记为 `timeout`。
+  4. **审计**：一条 `audit_event`，`host_id` 为空；`commands` 数组的每项增加 `host_id` 键（单主机工具不加该键）。证据一条，`host_id` 为空。审计表结构版本不变。
+  5. **信封**：没有 `host_id` 字段。
+  6. **部分失败**：某台主机连不上、超时或命令失败时，它在 `hosts` 中的 `status` 为 `unavailable`、`timeout`、`failed`，结果 `partial=true` 并记一条缺口（字段 `hosts`，说明有几台未能检查、其上的软件未计入）。全部主机都失败时返回错误：全部超时为 `TIMEOUT`，否则为 `UNAVAILABLE`。
+
+### 解析与判定规则
+
+**块设备（`list_block_devices`）**
+- `disk.blockdev` 每行按 `KEY="value"` 解析。同一 `KNAME` 出现多行（多路径、RAID 成员有多个父设备）时合并为一个设备，`parents` 为各行非空 `PKNAME` 去重后的列表。
+- `name` 取 `NAME`；`type` 取 `TYPE` 的小写；`size_bytes` 取 `SIZE`；`fstype`、`mountpoint` 为空串时为 `null`；`read_only`、`rotational` 取 `RO`、`ROTA`（`1`/`0`，其余为 `null`）。
+- `state`，按顺序取第一个成立的：
+  1. `MOUNTPOINT` 为 `[SWAP]` → `swap`（`mountpoint` 输出为 `null`）
+  2. `MOUNTPOINT` 非空 → `mounted`
+  3. 有其他设备把它列为父设备 → `has_children`
+  4. `FSTYPE` 非空 → `formatted_unmounted`
+  5. 否则 → `unformatted`
+- `unused_candidates`：`state` 为 `formatted_unmounted` 或 `unformatted`、`type` 不是 `loop` 或 `rom`、`size_bytes` 不小于 1 GiB、`read_only` 不为真的设备的 `kname`，按设备出现顺序。`fstype` 为 `LVM2_member`（未分配逻辑卷的物理卷）的设备也列入，由模型结合 `fstype` 说明。
+- 超过 500 个设备时截断并记 `TRUNCATED`；`total_count` 为截断前的数量。无法解析的行跳过并记 `PARSE_FAILED`；没有任何有效行按解析失败处理。
+- `metadata_only` 主机可用（只有设备元数据）。
+
+**路径所在文件系统（`get_disk_usage` 的 `path`）**
+- 没给 `path` 时结果中**没有** `path_lookup` 键，行为与 0.6 完全相同。
+- 给了 `path`：先按拒绝清单检查（命中 → 整个调用 `DENIED`），再执行 `disk.path_fs`。输出取最后一行，按 `df -PT` 的列解析；`on_root_filesystem` 为挂载点等于 `/`。`path` 原样回显。
+- 命令失败（路径不存在、无权进入）或解析失败：`path_lookup` 为 `null`，记 `UNSUPPORTED` 缺口（字段 `path_lookup`，固定句子 `Path not found or not accessible.`），其余结果照常返回。
+- 伪文件系统上的路径（`proc`、`tmpfs` 等）照常返回，不因 `filesystems` 列表略去伪文件系统而略去。
+
+**跨主机中间件汇总（`summarize_middleware`）**
+- 软件识别用 `get_cluster_evidence` 的已知软件表与匹配规则，逐字相同。
+- **实例**：同一主机上同一软件的匹配进程，按父子关系（`ppid` 指向同一软件的另一个匹配进程）连成的一组算一个实例。例：一个 `postmaster` 及其子进程是一个实例；同机两个各自启动的 `redis-server` 是两个实例。`pids` 排序；`units`、`listening_ports` 的取法与 `get_cluster_evidence` 的组件相同，但只算该实例自己的 pid。
+- **地址表**：每台成功检查的主机的全部非回环地址（`host.addresses`）映射到它的 `host_id`。同一地址出现在两台及以上主机上（如各机相同的容器网桥地址、漂移中的虚拟地址）时不进入地址表。
+- **相连**：实例 A 的某个 pid 持有一条已建立连接，其对端 (地址, 端口) 落在同一软件的另一个实例 B 上：地址经地址表属于 B 所在主机（B 与 A 同机时，对端地址为回环地址或本机地址），端口是 B 的监听端口。相连关系无方向。
+- **部署**：同一软件的实例按"相连"取连通分量，每个分量是一个部署。`node_count` 为实例数，`host_count` 为涉及的主机数。部署按 (软件名, 第一个节点的 host_id, 第一个节点的最小 pid) 排序；节点按 (host_id, 最小 pid) 排序。
+- **客户端**：到该部署任一节点监听端口的入站已建立连接，对端不是同一部署节点的：
+  - 对端地址经地址表属于某台被检查的主机 → 该 `host_id` 进入 `in_scope_hosts`（去重排序）；
+  - 对端是回环地址或本机地址 → 计入 `local_connection_count`（连接数）；
+  - 其余 → `other_address_count` 为不同对端地址的个数。**不返回这些地址本身。**
+  - 入站连接只需要本地端口，不需要 sudo。某节点的监听端口未能归属（见下）时，该部署的两个计数为 `null`。
+- **标志**：`single_node`（`node_count` 为 1）；`no_clients_observed`（`in_scope_hosts` 为空且两个计数都为 0；计数为 `null` 时不给此标志）；`co_located_instances`（有两个及以上节点在同一主机上）。
+- `software`：每种软件一行，`deployment_count`、`instance_count`、`host_count`，按软件名排序。
+- **归属**：`hosts[].attribution` 的含义与 `get_cluster_evidence.peer_attribution` 相同。不是 `full` 的主机上，实例的出站连接无法归属到 pid，"相连"关系可能缺失，同一套集群可能被拆成多个部署；此时记 `PERMISSION_DENIED` 缺口（字段 `deployments`），说明部署数可能偏大。
+- 上限：每个部署 50 个节点、共 200 个部署，超出截断并记 `TRUNCATED`。
+- 结果中不含命令行、不含对端地址，各敏感级别下输出相同；主机是否可用按 `get_cluster_evidence` 的规则。
+- 这是某一时刻的快照：空闲时没有连接的客户端不会出现；未传入的主机上的实例和客户端不可见。工具说明中已写明，Skill 须在报告中写明观察时间。
+

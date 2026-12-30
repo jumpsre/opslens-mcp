@@ -1,0 +1,18 @@
+{
+  "tool": "list_block_devices",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "device": "/dev/sda"
+    },
+    {},
+    {
+      "host_id": "app-01; lsblk"
+    }
+  ]
+}

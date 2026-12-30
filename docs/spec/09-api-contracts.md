@@ -119,6 +119,14 @@ M3（0.4.0 冻结）：
 | `get_service_detail` | 完整，`exec_start` 脱敏 | `exec_start` 为 `null`、`environment_keys` 为空，记 `WITHHELD_BY_POLICY` | `DENIED` |
 | `list_listeners` | 完整 | 完整 | `DENIED` |
 
+M5 第一批（契约 0.7.0）：
+
+| 工具 | 参数 | 说明 | 实现任务 | 状态 |
+|---|---|---|---|---|
+| `list_block_devices` | `host_id` | 块设备、挂载状态、未使用的数据盘候选 | 见 13 | 已冻结 |
+| `summarize_middleware` | `host_ids` | 跨主机的中间件部署清单：几套、各几个节点、观察到的客户端 | 见 13 | 已冻结 |
+| `get_disk_usage` | `host_id`、`path?` | 新增：指定路径所在的文件系统 | 见 13 | 已冻结 |
+
 ## 兼容性与变更流程
 - 兼容：新增工具、新增可选参数、给 `data` 新增字段（需同步放宽对应模式并升级次版本号）、新增非 sudo 的目录命令。
 - 破坏性：删除或重命名工具/字段、收紧参数校验、改变字段语义或单位、改变错误码含义 → 主版本升级 + 迁移说明 + 用户审批（`ccx approve <task> --kind contract_change`）。
@@ -138,6 +146,7 @@ M3（0.4.0 冻结）：
 | 0.4.2 | 2026-12-30 | 真机测试（`docs/reports/realhost-2026-12-30.md`）后的修正：时间同步改用 `stat` 与 `chronyc`，不再调用会拉起 `systemd-timedated` 的 `timedatectl`；拒绝清单增加 `*_key`、`*_dsa`、`*_ecdsa`；连接复用套接字目录在 `state_dir` 过长时回退到 `XDG_RUNTIME_DIR`，否则启动即报配置错误；sudo 条目被拒后 600 秒内不重试；`check-host` 两处提示 | 否 | 用户确认（无新增 sudo 命令） |
 | 0.5.0 | 2026-12-30 | M4 HTTP 服务形态：配置增加 `[server]` 与 `[principals.*]`；新模块 `opslens.auth`；`Gateway.call` 增加 `principal`、`source`；按调用方授权与敏感级别下限；审计表结构版本 2；HTTP 层状态码约定；CLI 增加 `serve-http`、`token new`、`principal list/show`、`audit --auth`。工具清单、结果模式、命令目录不变；stdio 模式行为不变 | 否（新增） | 用户确认（无新增 sudo 命令，目标机侧无变化） |
 | 0.5.1 | 2026-12-30 | HTTP 层按独立审核后的实现补充：检查顺序写明；新增 408；拒绝应答关闭连接；重复的 `Authorization`/`Origin` 头与非 http(s) 的 Origin 被拒；10 秒请求头时限；信号与客户端断开时的审计收尾；日志只含固定字段（不写原始路径，未应答记 499）；TLS 1.2 仅 ECDHE+AEAD；来源地址规范化；HTTP 服务器自身的 400/503 不在固定 JSON 之列 | 否（收紧与说明） | 用户确认 |
+| 0.7.0 | 2026-12-30 | M5 第一批：新增工具 `list_block_devices`（块设备与未使用的数据盘候选）、`summarize_middleware`（跨主机的中间件部署清单，第一个多主机工具）；`get_disk_usage` 增加可选参数 `path` 与结果字段 `path_lookup`。新增两条普通权限命令 `lsblk -P -b -o …`、`df -PT -B1 -- {path}`。`df` 指定路径只检查拒绝清单，不要求在允许读取的范围内。参数校验支持 `uniqueItems` | 否（新增） | 用户，2026-12-30（批准 M5 第一批；无新增 sudo 命令） |
 | 0.6.0 | 2026-12-30 | 只读账户真机测试（`docs/reports/integration-2026-12-30-m4.md` 第 9 节）后的修正。`get_accounts`：util-linux 2.38 起 `lslogins` 不区分空口令与禁用口令，改为按 `lslogins --version` 判断，不能确定的账户 `password_empty` 为 `null` 并记缺口，不再误报；Debian 系用 `passwd -S -a` 准确判定；`password_last_change` 固定为 `YYYY-MM-DD`；`password_locked` 统一为"不能用口令登录"；新增字段 `password_empty_source`。**新增 1 条 sudo 命令** `passwd -S -a`；**修改 1 条** `lslogins -p -a --export` → `lslogins -p -a --export --time-format=iso`（已装旧模板的目标机须重装） | 否（新增字段；`password_empty` 在新版系统上由错误的 `true` 变为准确值或 `null`） | 用户，2026-12-30（两条 sudo 命令变更逐条批准） |
 | 0.4.0 | 2026-12-29 | M3：冻结 8 个工具；命令目录新增 M3 命令表；各工具的解析与判定规则；错误原因 3 项；CLI 以 `evidence` 子命令取代原计划的 `report`；`get_firewall_rules` 更名为 `get_firewall_status`。**新增 3 条 sudo 命令**：`lslogins -p -a --export`、`cvtsudoers -f json /etc/sudoers`、`sshd -T`。防火墙规则与 RHEL 系补丁所需的 sudo 命令未获批准，不包含 | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.2 | 2026-12-29 | 修正 `read_config` 的说明：二进制文件返回 `UNSUPPORTED`（`binary_file`），不是 `content` 为空。仅改说明文字，由 Codex 在 BE-027 中提出 | 否 | Claude |

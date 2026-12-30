@@ -1,0 +1,151 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "summarize_middleware",
+  "observed_at": "2026-12-30T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "hosts": [
+      {
+        "host_id": "app-01",
+        "status": "ok",
+        "attribution": "full"
+      },
+      {
+        "host_id": "app-02",
+        "status": "ok",
+        "attribution": "full"
+      },
+      {
+        "host_id": "app-03",
+        "status": "unavailable",
+        "attribution": null
+      }
+    ],
+    "software": [
+      {
+        "name": "redis",
+        "category": "cache",
+        "deployment_count": 2,
+        "instance_count": 3,
+        "host_count": 2
+      },
+      {
+        "name": "rabbitmq",
+        "category": "queue",
+        "deployment_count": 1,
+        "instance_count": 1,
+        "host_count": 1
+      }
+    ],
+    "deployments": [
+      {
+        "software": "redis",
+        "category": "cache",
+        "node_count": 2,
+        "host_count": 2,
+        "nodes": [
+          {
+            "host_id": "app-01",
+            "pids": [
+              1190
+            ],
+            "units": [
+              "redis.service"
+            ],
+            "listening_ports": [
+              6379,
+              16379
+            ]
+          },
+          {
+            "host_id": "app-02",
+            "pids": [
+              1201
+            ],
+            "units": [
+              "redis.service"
+            ],
+            "listening_ports": [
+              6379,
+              16379
+            ]
+          }
+        ],
+        "clients": {
+          "in_scope_hosts": [],
+          "other_address_count": 3,
+          "local_connection_count": 0,
+          "addresses": [
+            "192.0.2.9"
+          ]
+        },
+        "flags": []
+      },
+      {
+        "software": "redis",
+        "category": "cache",
+        "node_count": 1,
+        "host_count": 1,
+        "nodes": [
+          {
+            "host_id": "app-01",
+            "pids": [
+              2210
+            ],
+            "units": [
+              "redis-b.service"
+            ],
+            "listening_ports": [
+              6380
+            ]
+          }
+        ],
+        "clients": {
+          "in_scope_hosts": [],
+          "other_address_count": 0,
+          "local_connection_count": 0
+        },
+        "flags": [
+          "single_node",
+          "no_clients_observed"
+        ]
+      },
+      {
+        "software": "rabbitmq",
+        "category": "queue",
+        "node_count": 1,
+        "host_count": 1,
+        "nodes": [
+          {
+            "host_id": "app-02",
+            "pids": [
+              3300
+            ],
+            "units": [
+              "rabbitmq-server.service"
+            ],
+            "listening_ports": [
+              5672,
+              15672,
+              25672
+            ]
+          }
+        ],
+        "clients": {
+          "in_scope_hosts": [
+            "app-01"
+          ],
+          "other_address_count": 0,
+          "local_connection_count": 2
+        },
+        "flags": [
+          "single_node"
+        ]
+      }
+    ]
+  }
+}

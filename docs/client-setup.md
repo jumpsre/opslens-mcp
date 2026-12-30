@@ -196,7 +196,8 @@ cp -r skills/deployment-verification skills/routine-inspection ~/.claude/skills/
 | 文件工具返回 `UNSUPPORTED`，原因 `binary_file` | 文件含二进制内容或是压缩文件（如轮转后的 `.gz` 日志），不支持读取 |
 | `list_containers` 返回 `UNSUPPORTED` | 主机没装 Docker，或 Docker 版本太旧不支持 `--format json`。不代表主机上没有容器（可能用的是其他运行时） |
 | `list_connections` 的 `attribution` 不是 `full` | 没有对应的 sudo 规则，连接归属不到进程 |
-| `get_accounts` 的口令状态全是空，`password_status_available` 为 `false` | 没有 `lslogins` 的 sudo 规则（`OL_LOGINS`）。此时无法判断是否有空口令账户 |
+| `get_accounts` 的口令状态全是空，`password_status_available` 为 `false` | 没有 `lslogins` 的 sudo 规则（`OL_LOGINS`），或目标机上装的还是旧模板（命令少了 `--time-format=iso`）。此时无法判断是否有空口令账户 |
+| `get_accounts` 中部分账户的 `password_empty` 为 `null` | 目标机的 `lslogins` 较新，分不清空口令和禁用口令登录，且 `passwd -S -a` 不可用（没有 `OL_PWSTATUS` 规则，或是 RHEL 系）。`null` 表示不知道，不是"不为空" |
 | `get_sudo_rules` 返回 `PERMISSION_DENIED` | 没有 `cvtsudoers` 的 sudo 规则（`OL_SUDOERS`）；返回 `UNSUPPORTED` 说明主机的 sudo 版本低于 1.8.23 |
 | `get_sshd_config` 的 `source` 是 `file` | 没有 `sshd -T` 的 sudo 规则（`OL_SSHD`），读的是配置文件原文：没出现的设置不代表关闭 |
 | `get_pending_updates` 返回 `UNSUPPORTED` | 主机不是 Debian/Ubuntu，本版本不支持 |

@@ -56,10 +56,10 @@ restrict,from="10.20.0.5" ssh-ed25519 AAAA... opslens-ro
 ```bash
 sudo visudo -cf ./opslens-ro                                  # 先做语法检查，必须显示 parsed OK
 sudo install -m 0440 -o root -g root ./opslens-ro /etc/sudoers.d/opslens-ro
-sudo -l -U opslens-ro                                         # 确认只列出下表的七条命令
+sudo -l -U opslens-ro                                         # 确认只列出下表的八条命令
 ```
 
-模板一共授权七条命令，每条的参数都是写死的。sudo 要求参数逐字相同，所以无法在这些命令后面追加任何参数。
+模板一共授权八条命令，每条的参数都是写死的。sudo 要求参数逐字相同，所以无法在这些命令后面追加任何参数。
 
 | 别名 | 命令 | 用于 | 没有它时 |
 |---|---|---|---|
@@ -67,9 +67,14 @@ sudo -l -U opslens-ro                                         # 确认只列出�
 | `OL_CONN` | `ss -H -tnp state established` | 已建立的连接归属到进程（核对依赖、集群对端） | 只有地址和端口，看不出是哪个应用的连接 |
 | `OL_CRON` | `find /var/spool/cron -type f` | 列出哪些用户有个人 crontab（只取文件名，不读内容） | 个人 crontab 不可见 |
 | `OL_DOCKER` | `docker ps -a --no-trunc --format json` | 容器清单 | 容器工具返回权限不足 |
-| `OL_LOGINS` | `lslogins -p -a --export` | 账户口令是否为空、是否锁定、过期策略（只输出状态，不输出口令哈希） | 口令状态一律"无法判断" |
+| `OL_LOGINS` | `lslogins -p -a --export --time-format=iso` | 账户口令是否锁定、最后修改日期、过期策略（只输出状态，不输出口令哈希） | 口令状态一律"无法判断" |
+| `OL_PWSTATUS` | `passwd -S -a` | 每个账户的口令状态字母：有口令、无口令、锁定（不输出口令哈希；这是只查询的固定形式，不能用来改口令） | 较新的系统（util-linux 2.38 及以上，如 Ubuntu 24.04）上分不清"空口令"和"禁用口令登录"，这类账户报"无法判断" |
 | `OL_SUDOERS` | `cvtsudoers -f json /etc/sudoers` | 主机上全部 sudo 授权：谁有通用 sudo、谁免密 | sudo 授权检查不可用 |
 | `OL_SSHD` | `sshd -T` | sshd 最终生效的配置（测试模式，不启动服务） | 只能读配置文件原文，看不到默认值和 Include；RHEL 系通常连原文也读不到 |
+
+`OL_PWSTATUS` 只在 Debian、Ubuntu 上有用：RHEL 系的 `passwd` 不支持 `-a`，可以删掉这一条（保留也无害，命令会以用法错误退出，`check-host` 显示 `passwd -S -a not supported on this host`）。
+
+**从 0.2.0 之前的模板升级**：`OL_LOGINS` 的命令多了 `--time-format=iso`，并新增了 `OL_PWSTATUS`。sudo 要求参数逐字相同，旧模板下新命令会被拒绝，`get_accounts` 的口令状态会全部变成"无法判断"。请用新模板覆盖 `/etc/sudoers.d/opslens-ro`（先 `visudo -cf` 校验）。
 
 **每条可以单独去掉。** 模板里每条命令是一个 `Cmnd_Alias`，最后一行把它们列在一起。不想授权哪条：删掉它的 `Cmnd_Alias` 行，并从最后一行的列表里去掉它的名字（两处都要改，否则 `visudo -cf` 会报错）。对应的工具会降级并说明缺口，其他工具不受影响。没装 Docker 的主机可以去掉 `OL_DOCKER`。
 
@@ -148,7 +153,7 @@ opslens check-host app-01
 | groups | 不属于任何高权限组 | 把账户移出该组 |
 | home | 家目录不可被组或其他用户写入 | `chmod go-w` |
 | sudo-rules | 没有通用 sudo，也没有模板之外的命令 | 删除多余的 sudo 规则 |
-| sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker、sudo-logins、sudo-sudoers、sudo-sshd | 七条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
+| sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker、sudo-logins、sudo-pwstatus、sudo-sudoers、sudo-sshd | 八条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
 | log-groups | 账户在 `adm` 组（可读 journal 和 `/var/log` 下的多数文件），或至少在 `systemd-journal` 组（可读 journal） | 仅警告：不在 `adm` 组时 `/var/log` 下的日志多数读不到；两个组都不在时 `read_journal` 也不可用 |
 
 任何一项不通过，命令以退出码 1 结束。先修正再使用。

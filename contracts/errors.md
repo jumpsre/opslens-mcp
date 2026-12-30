@@ -1,6 +1,6 @@
 # 错误码与缺口码
 
-契约版本 0.5.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
+契约版本 0.5.1。模式见 `schemas/error.json`、`schemas/envelope.json`。
 
 ## 两种结果
 - **失败**：整个调用没有可用数据，返回 `{"request_id", "error": {"code", "message", "details"?}}`。
@@ -70,11 +70,17 @@
 | 来源地址因连续认证失败被临时封禁（期间即使令牌正确也拒绝） | 429 | `Retry-After: <秒>` | `{"error": "blocked"}` |
 | `Host` 头不在允许清单内；带 `Origin` 头而其主机不在允许清单内 | 421 | — | `{"error": "misdirected"}` |
 | 请求体超过 `server.max_request_bytes` | 413 | — | `{"error": "too_large"}` |
+| 已认证的请求在 15 秒内没有发完请求体（0.5.1） | 408 | — | `{"error": "timeout"}` |
 | `/mcp` 上 POST 以外的方法 | 405 | `Allow: POST` | `{"error": "method_not_allowed"}` |
 | 其他路径（`/healthz` 除外） | 404 | — | `{"error": "not_found"}` |
 
 规则：
 - 401 不区分"令牌不存在""已过期""已吊销"。
-- 认证先于一切处理：未通过认证的请求不解析 MCP 消息体，不进入网关，不执行任何远程命令，不计入调用方限速。
+- 检查顺序（0.5.1 写明）：路径 → 方法 → `Host`/`Origin` → 认证 → 请求体大小与时限 → MCP 处理。认证之前的三步只看请求行和这两个头，不读请求体，也不消耗认证失败次数。
+- 认证先于一切**内容**处理：未通过认证的请求不读取、不解析消息体，不进入网关，不执行任何远程命令，不计入调用方限速。
+- `Authorization` 头出现多次按未认证处理（401）；`Origin` 头出现多次、协议不是 `http`/`https`、或为 `null` 按 421 处理（0.5.1）。
+- 上表中除 `/healthz` 的 200 以外，所有由 OpsLens 给出的拒绝应答都带 `Connection: close`，应答后关闭连接（0.5.1）。所有应答都带 `Cache-Control: no-store`，包括携带工具结果的 200。
+- 连接建立后 10 秒内没有发完请求头的连接被直接关闭，不给应答；每个请求完成后重新计时（0.5.1）。
+- 两类应答不由 OpsLens 生成，应答体是 HTTP 服务器或 MCP 传输层的纯文本或 JSON-RPC 错误，不在上表之列（0.5.1 说明）：HTTP 语法错误的 400；连接数达到上限（200）时的 503；以及已认证请求的消息不是合法 MCP 消息时的 4xx。它们同样不含主机或配置信息。
 - `RATE_LIMITED`（调用方超过每分钟调用上限）仍是工具级错误，HTTP 状态 200。
 - `GET /healthz` 无需认证，应答 200 与 `{"status": "ok"}`，不含版本、主机数等任何信息。

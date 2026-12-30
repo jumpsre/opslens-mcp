@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.5.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.5.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -425,3 +425,16 @@ def run(config: Config) -> None      # 阻塞运行 HTTPS 服务，收到 SIGTER
 | `opslens audit --auth [--since ISO8601] [--json]` | 列出认证失败记录 | 0 |
 
 `opslens audit` 的输出增加 `source` 列。吊销令牌 = 从配置中删除该调用方（或换一个新摘要）并重启服务；计划草案中的 `token list` / `token revoke` 由 `principal list` 和"改配置后重启"取代，CLI 不改写配置文件。
+
+## 0.5.1 补充（`opslens.server_http`，独立审核之后）
+```python
+class StartupError(Exception): ...          # 消息可直接展示给管理员
+def configure_logging(stream=None) -> None
+```
+- **启动**：TLS 上下文与监听套接字在开始服务之前建立；失败抛 `StartupError`，`run` 把它转为 stderr 上的一行消息和退出码 2。`behind_proxy` 而监听地址不是回环时同样抛 `StartupError`（配置校验之外的第二道检查）。
+- **信号**：`SIGTERM`、`SIGINT` 由本模块处理，不交给 HTTP 服务器：停止接受新连接，进行中的请求最多等 5 秒，之后取消；被取消的调用在审计中记为 `CANCELLED`；审计库在全部调用收尾（至多再等 3 秒）后关闭；进程以退出码 0 结束。第二次信号不再等待连接。
+- **客户端断开**：已认证的请求在处理过程中客户端断开时，取消该调用（审计记 `CANCELLED`），不等远端命令超时。
+- **来源地址**：统一为规范写法；IPv4 映射的 IPv6 地址（`::ffff:a.b.c.d`）记为 IPv4，使同一来源只有一个封禁计数。
+- **TLS**：最低 TLS 1.2；TLS 1.2 只启用 ECDHE 密钥交换与 AEAD 套件（`ECDHE+AESGCM:ECDHE+CHACHA20`）；TLS 1.3 套件不受限。
+- **日志**：每个请求一行，字段固定：时间、来源、方法、路径类别、状态码、调用方。方法不在常见方法之列记 `other`；路径类别只有 `/mcp`、`/healthz`、`other` 三种，**不写原始路径**（原始路径由调用方控制，可用于伪造日志行）。没有发出应答的请求状态码记 499。日志处理器只放行 `opslens` 与 HTTP 服务器自身的记录；MCP SDK 的日志（会带上被拒消息的内容）一律不输出。
+- **连接数**：同时最多 200 个连接；超过时由 HTTP 服务器应答 503。按来源的连接限制不在本模块内，由网络层负责（见 `docs/deploy-http.md`）。

@@ -108,5 +108,36 @@ class Deploy(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+
+class SystemdUnitTest(unittest.TestCase):
+    """Static checks: the unit runs the HTTP service unprivileged and confined."""
+
+    def setUp(self):
+        text = (ROOT / "deploy" / "systemd" / "opslens.service").read_text(encoding="utf-8")
+        self.settings = {}
+        for line in text.splitlines():
+            if "=" in line and not line.startswith("#"):
+                key, _, value = line.partition("=")
+                self.settings.setdefault(key.strip(), []).append(value.strip())
+
+    def test_runs_the_http_service_as_an_unprivileged_user(self):
+        self.assertEqual(self.settings["User"], ["opslens"])
+        (command,) = self.settings["ExecStart"]
+        self.assertIn(" serve-http --config ", command)
+        self.assertEqual(self.settings["CapabilityBoundingSet"], [""])
+        self.assertEqual(self.settings["RestartPreventExitStatus"], ["2"])
+
+    def test_confinement(self):
+        for key in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices", "RestrictSUIDSGID",
+                    "ProtectKernelTunables", "ProtectKernelModules", "ProtectControlGroups"):
+            self.assertEqual(self.settings[key], ["yes"], key)
+        self.assertEqual(self.settings["ProtectSystem"], ["strict"])
+        self.assertEqual(self.settings["UMask"], ["0077"])
+        self.assertNotIn("EnvironmentFile", self.settings)
+
+    def test_stop_timeout_exceeds_the_graceful_shutdown(self):
+        self.assertGreaterEqual(int(self.settings["TimeoutStopSec"][0]), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,27 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-009
+title: 契约 0.5.1：HTTP 层约定按独立审核后的实现补充
+owner: claude
+type: docs
+risk: low
+depends_on: [FE-030]
+contracts: [contracts/errors.md]
+context_files: [docs/spec/12-security.md]
+description: |
+  FE-030 的独立审核后，HTTP 服务层的实现在若干处比 0.5.0 的文字更严格或更具体。把契约文字补齐到与实现一致（待用户确认）：
+  检查顺序、408、拒绝应答关闭连接、重复头与 Origin 协议、HTTP 服务器自身的 400/503、日志字段与 499、TLS 套件、请求时限、来源地址规范化。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.5.1 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

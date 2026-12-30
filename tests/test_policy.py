@@ -47,6 +47,7 @@ class PolicyTests(unittest.TestCase):
             "list_privileged_files": ((), (), None),
             "get_pending_updates": ((), (), ()),
             "get_cluster_evidence": ((), ("hints",), None),
+            "summarize_middleware": ((), (), None),
             "summarize_access_log": ((), None, None),
         }
         levels = ("standard", "restricted", "metadata_only")
@@ -59,6 +60,22 @@ class PolicyTests(unittest.TestCase):
     def test_unknown_policy_denies(self) -> None:
         self.assertFalse(tool_allowed("unknown", "list_hosts"))
         self.assertFalse(tool_allowed("standard", "unknown"))
+
+    def test_weighted_limit(self) -> None:
+        now = 0.0
+        limiter = RateLimiter(4, clock=lambda: now)
+        for invalid in (True, 0, -1, 1.5):
+            with self.assertRaises(ValueError):
+                limiter.allow("bot", cost=invalid)
+        self.assertTrue(limiter.allow("bot"))
+        now = 10.0
+        self.assertFalse(limiter.allow("bot", cost=4))
+        self.assertTrue(limiter.allow("bot", cost=3))
+        now = 60.0
+        self.assertFalse(limiter.allow("bot", cost=2))
+        self.assertTrue(limiter.allow("bot"))
+        now = 70.0
+        self.assertTrue(limiter.allow("bot", cost=3))
 
     def test_sliding_window(self) -> None:
         now = 0.0

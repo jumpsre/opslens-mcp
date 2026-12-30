@@ -4,8 +4,8 @@ import asyncio
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Mapping
-from contextlib import nullcontext, suppress
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -115,11 +115,19 @@ class Gateway:
             return TOOLS
         return tuple(name for name in TOOLS if toolspec.TOOL_SPECS[name].group in caller.tool_groups)
 
+    @asynccontextmanager
+    async def _host_slot(self, host_id: str) -> AsyncIterator[None]:
+        async with self._locks[host_id], self._slots:
+            yield
+
     async def _execute(self, request_id: str, tool: str, ctx: ToolContext) -> dict:
         try:
-            async with asyncio.timeout(TOOL_TIMEOUT_S):
-                lock = self._locks[ctx.host.host_id] if ctx.host else nullcontext()
-                async with lock, self._slots:
+            if tool == "summarize_middleware":
+                # The handler keeps completed hosts when its shared deadline expires.
+                data = await HANDLERS[tool](ctx)
+            else:
+                slot = self._host_slot(ctx.host.host_id) if ctx.host else self._slots
+                async with asyncio.timeout(TOOL_TIMEOUT_S), slot:
                     data = await HANDLERS[tool](ctx)
             result = {
                 "schema_version": "0.2", "request_id": request_id, "evidence_id": "E-" + uuid4().hex[:12],
@@ -150,11 +158,15 @@ class Gateway:
             if name is None or toolspec.validate_arguments(name, arguments):
                 raise ToolError("INVALID_ARGUMENT")
             args = dict(arguments)
+            multi = name == "summarize_middleware"
+            if multi:
+                args["host_ids"] = list(args["host_ids"])
             ctx.arguments = args
             caller = self.config.principals.get(principal) if principal is not None else None
             if principal is not None and caller is None:
                 raise ToolError("DENIED")
-            if not self._limiter.allow(subject, caller.calls_per_minute if caller else None):
+            cost = len(args["host_ids"]) if multi else 1
+            if not self._limiter.allow(subject, caller.calls_per_minute if caller else None, cost):
                 raise ToolError("RATE_LIMITED")
             group = toolspec.TOOL_SPECS[name].group
             if name == "list_hosts":
@@ -166,16 +178,25 @@ class Gateway:
                         for key, item in self.config.hosts.items() if policy.host_in_scope(item, caller)
                     })
             else:
-                host = policy.authorize(self.config, args["host_id"], group, principal=caller)
-                if host is None:
+                targets = args["host_ids"] if multi else [args["host_id"]]
+                authorized = {}
+                for target in targets:
+                    host = policy.authorize(self.config, target, group, principal=caller)
+                    if host is None:
+                        continue
+                    if caller is not None:
+                        host = _effective_host(host, caller)
+                    if policy.tool_allowed(host.sensitivity, name):
+                        authorized[target] = host
+                if len(authorized) != len(targets):
                     raise ToolError("DENIED")
-                if caller is not None:
-                    host = _effective_host(host, caller)
-                if not policy.tool_allowed(host.sensitivity, name):
-                    raise ToolError("DENIED")
-                host_id = host.host_id
-                ctx.host = host
-                ctx.withheld = policy.withhold_fields(host.sensitivity, name)
+                if multi:
+                    ctx.config = replace(self.config, hosts=authorized)
+                    ctx.host_slot = self._host_slot
+                else:
+                    ctx.host = authorized[args["host_id"]]
+                    host_id = ctx.host.host_id
+                    ctx.withheld = policy.withhold_fields(ctx.host.sensitivity, name)
         except ToolError as exc:
             result = _error(request_id, exc.code)
         except Exception:

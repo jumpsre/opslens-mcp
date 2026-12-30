@@ -53,14 +53,15 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ## 工具
 
-共 27 个，全部只读。
+共 29 个，全部只读。
 
 | 工具 | 用途 |
 |---|---|
 | `list_hosts` | 授权主机清单及标签，不连接主机 |
 | `get_host_facts` | 发行版、内核、运行时长、虚拟化、时间同步、网卡地址 |
 | `get_resource_usage` | CPU（采样）、负载、内存、交换 |
-| `get_disk_usage` | 全部真实文件系统的空间与 inode |
+| `get_disk_usage` | 全部真实文件系统的空间与 inode；可查某个目录落在哪个文件系统上 |
+| `list_block_devices` | 磁盘、分区、LVM 的层级与挂载状态，列出未挂载未使用的候选数据盘 |
 | `get_io_stats` | 各磁盘的读写速率、平均等待、利用率（采样） |
 | `list_processes` | 进程列表，命令行中的口令被遮盖 |
 | `get_process_detail` | 单个进程的状态、线程、交换、资源限制、打开文件数 |
@@ -83,6 +84,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 | `list_privileged_files` | set-uid/set-gid 程序、全局可写的文件与目录 |
 | `get_pending_updates` | 待装更新、安全更新数、是否需要重启（仅 Debian/Ubuntu） |
 | `get_cluster_evidence` | 集群软件的进程、端口、对端连接、疑似 VIP |
+| `summarize_middleware` | 跨多台主机（最多 20 台）汇总中间件：每种软件有几套、每套几个节点、谁在连它、是否单点 |
 | `summarize_access_log` | Web 访问日志的流量统计：速率、状态码、热点路径（不返回原始行） |
 
 每个结果都带 `evidence_id`、采集时间，以及 `partial` 和 `gaps`（没取到什么、为什么）。契约见 [contracts/](contracts/tools.json)。

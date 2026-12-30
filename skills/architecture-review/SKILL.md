@@ -34,17 +34,18 @@ OpsLens 不登录数据库和中间件，所以**复制是否健康、谁是主�
 对每台主机（主机之间可以并行），每次调用记下返回的 `evidence_id`，报告里的"证据"一律填它：
 
 1. `get_host_facts` —— 系统、虚拟化类型、地址。虚拟化类型相同且在同一网段的节点可能在同一宿主机上，这是故障域问题，工具看不到宿主机，记为"未知，需用户确认"。
-2. `get_cluster_evidence` —— 这台机器上有哪些集群软件、监听了什么、连着哪些对端、有没有疑似 VIP 的地址。
-3. `list_listeners` 与 `list_services`（`scope=running`）—— 完整的服务面，找出 `get_cluster_evidence` 的已知软件表之外的业务应用。
-4. `list_connections` —— 这台机器的出站依赖和入站来源。
-5. 对关键组件 `get_service_detail` —— 是否自启、重启策略（进程级的自愈）。
-6. 对关键组件 `read_config`（需已放行配置目录）—— 这是判断角色的主要依据：
+2. 涉及多台主机时先调用一次 `summarize_middleware`（传入全部相关主机，最多 20 台）：每种中间件有几套、每套由哪些节点组成、哪些是单节点。它只看采集那一刻的连接，复制与健康状态仍是未知。
+3. `get_cluster_evidence` —— 这台机器上有哪些集群软件、监听了什么、连着哪些对端、有没有疑似 VIP 的地址。
+4. `list_listeners` 与 `list_services`（`scope=running`）—— 完整的服务面，找出 `get_cluster_evidence` 的已知软件表之外的业务应用。
+5. `list_connections` —— 这台机器的出站依赖和入站来源。
+6. 对关键组件 `get_service_detail` —— 是否自启、重启策略（进程级的自愈）。
+7. 对关键组件 `read_config`（需已放行配置目录）—— 这是判断角色的主要依据：
    - keepalived：`virtual_ipaddress`、`state`、`priority`、`vrrp_script`
    - nginx/haproxy：`upstream`/`backend` 里列了几个后端、有没有健康检查
    - redis：`replicaof`、`cluster-enabled`、sentinel 的 `monitor`
    - mysql：`server-id`、`log_bin`、`gtid_mode`、组复制相关项
    - 应用自身：连的是 VIP/域名，还是写死了某个节点的 IP
-7. `summarize_access_log`（入口节点的访问日志，需已放行）—— 流量是否真的分到了各入口节点。
+8. `summarize_access_log`（入口节点的访问日志，需已放行）—— 流量是否真的分到了各入口节点。
 
 ## 第三步：跨节点对比
 把各节点的结果放在一起看，这一步才能回答"是不是集群"：

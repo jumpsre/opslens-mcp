@@ -31,8 +31,8 @@ verify:
       run: python3 -m compileall -q opslens tests
       timeout_sec: 120
     - name: server_http
-      run: python3 -m unittest discover -s tests -p "test_server_http.py"
-      timeout_sec: 300
+      run: '"${OPSLENS_VENV:-$HOME/.local/share/opslens-dev/venv}/bin/python" -m unittest discover -s tests -p "test_server*.py"'
+      timeout_sec: 600
     - name: baseline
       run: python3 -m unittest discover -s tests -p "test_baseline.py"
       timeout_sec: 120

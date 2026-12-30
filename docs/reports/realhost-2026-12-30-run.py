@@ -24,7 +24,7 @@ async def main():
                    f'[hosts.real-01]\naddress = "{ADDR}"\n[hosts.restricted]\naddress = "{ADDR}"\nsensitivity = "restricted"\n[hosts.meta]\naddress = "{ADDR}"\nsensitivity = "metadata_only"\n')
     cfg.chmod(0o600)
     before = remote(SNAP)
-    env = {"PATH": os.environ["PATH"], "PYTHONPATH": os.getcwd(), "HOME": os.environ["HOME"]}
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": os.getcwd(), "HOME": os.environ["HOME"], **({"XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"]} if os.environ.get("OL_PASS_RUNTIME_DIR") else {})}
     params = StdioServerParameters(command=sys.executable, args=["-m", "opslens.cli", "serve", "--config", str(cfg)], env=env)
     dump = {}
     async with stdio_client(params) as (r, w):

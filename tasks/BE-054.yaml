@@ -14,16 +14,19 @@ description: |
   - test_gateway.GatewayTests.test_all_commands_denied：断言命令数 9，现在 get_host_facts 多一条命令（10）。
   - test_tools_accounts.AccountTests.test_unavailable_status、test_tools_network.NetworkTests.test_distros_and_sudo_fallback、
     test_tools_sshd.SshdTests.test_file：同一个 Gateway 上先后多次调用，期望每次都重新尝试 sudo 条目；现在第一次被拒后进入缓存，后续调用不再执行该条目。
+  - test_checkhost.CheckExitTests.test_risk_returns_one：测试配置的 state_dir 是不存在也无法创建的 /example；BE-052 之后 check-host 启动时要准备套接字目录，
+    因此以配置错误（退出码 2）结束，而测试期望 1。把该测试文件里的 state_dir 换成临时目录（tempfile，测试后清理），不要改变断言的退出码。
   请只修改测试使其反映 0.4.2 的行为：需要"每次都尝试 sudo"的用例改为各用新的 Gateway（或注入可控时钟并推进超过 600 秒）；
   不要修改 opslens/ 下的任何文件。若你认为某项失败反映的是产品缺陷，不要改测试去迁就它，在最终说明里写明。
-  完成后全量测试（python3 -m unittest discover -s tests -p "test_*.py"）必须通过；沙箱内无法运行的用例（需要 sshd 或 mcp）被跳过属正常。
+  验证只跑下面列出的测试文件（全量测试中需要 sshd 套接字或 mcp 的用例在沙箱内无法运行，由 Claude 在审核时另行执行）。
 acceptance:
-  - 全量测试通过
+  - 列出的测试文件全部通过（全量测试由审核方在沙箱外执行）
   - opslens/ 无改动
 scope:
   allow:
     - tests/test_gateway.py
     - tests/test_tools_*.py
+    - tests/test_checkhost.py
   deny:
     - opslens/**
     - contracts/**
@@ -33,9 +36,15 @@ verify:
     - name: compile
       run: python3 -m compileall -q opslens tests
       timeout_sec: 120
-    - name: all
-      run: python3 -m unittest discover -s tests -p "test_*.py"
-      timeout_sec: 600
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway.py"
+      timeout_sec: 300
+    - name: tools
+      run: python3 -m unittest discover -s tests -p "test_tools_*.py"
+      timeout_sec: 300
+    - name: checkhost
+      run: python3 -m unittest discover -s tests -p "test_checkhost.py"
+      timeout_sec: 300
 limits:
   timeout_sec: 1200
   idle_timeout_sec: 600

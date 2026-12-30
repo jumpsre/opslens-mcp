@@ -41,7 +41,13 @@ class ToolCase(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.outputs = {}
         self.gateway = Gateway(config, self.transport)
-        self.addCleanup(self.gateway.close)
+        self.addCleanup(lambda: self.gateway.close())
+
+    def restart_gateway(self) -> None:
+        config = self.gateway.config
+        self.gateway.close()
+        self.gateway = Gateway(config, self.transport)
+        self.calls.clear()
 
     def respond(self, entry, stdout=b"", code=0, stderr=b"", truncated=False, **params):
         key = catalog.render(entry, **params), catalog.ENTRIES[entry].sudo

@@ -18,7 +18,7 @@ class NetworkTests(ToolCase):
     async def test_distros_and_sudo_fallback(self):
         gap, = json.loads((EXAMPLES / "list_listeners.partial.valid.json").read_text())["gaps"]
         for distro in DISTROS:
-            self.calls.clear()
+            self.restart_gateway()
             self.respond("net.listen_sudo", code=1, stderr=b"sudo: a password is required")
             self.respond("net.listen", fixture("network", "ss", distro))
             self.respond("net.pids", fixture("processes", "pids", distro), pids=[2314])

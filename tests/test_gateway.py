@@ -344,7 +344,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_commands_denied(self):
         self.transport.return_value = ExecResult(1, b"", b"not allowed EXAMPLE", False, False, None)
         await self.error("PERMISSION_DENIED")
-        self.assertEqual(self.transport.await_count, 9)
+        self.assertEqual(self.transport.await_count, 10)
 
     async def test_context_redaction_count(self):
         ctx = ToolContext(self.config, self.transport, None, {}, ())

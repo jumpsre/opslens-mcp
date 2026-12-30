@@ -12,10 +12,12 @@ Cmnd_Alias OL_CRON = /bin/find /var/spool/cron -type f, /usr/bin/find /var/spool
 # M2：容器清单
 Cmnd_Alias OL_DOCKER = /bin/docker ps -a --no-trunc --format json, /usr/bin/docker ps -a --no-trunc --format json, /usr/local/bin/docker ps -a --no-trunc --format json
 # M3：账户口令状态（只输出状态，不输出哈希）
-Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export, /usr/bin/lslogins -p -a --export
+Cmnd_Alias OL_LOGINS = /bin/lslogins -p -a --export --time-format=iso, /usr/bin/lslogins -p -a --export --time-format=iso
+# M3：账户口令是否为空（Debian/Ubuntu；只输出状态字母，不输出哈希。RHEL 系的 passwd 不支持 -a，可删去这一条）
+Cmnd_Alias OL_PWSTATUS = /bin/passwd -S -a, /usr/bin/passwd -S -a
 # M3：全部 sudo 规则
 Cmnd_Alias OL_SUDOERS = /bin/cvtsudoers -f json /etc/sudoers, /usr/bin/cvtsudoers -f json /etc/sudoers
 # M3：sshd 生效配置（测试模式，不启动服务）
 Cmnd_Alias OL_SSHD = /sbin/sshd -T, /usr/sbin/sshd -T
 
-opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_SUDOERS, OL_SSHD
+opslens-ro ALL=(root) NOPASSWD: OL_LISTEN, OL_CONN, OL_CRON, OL_DOCKER, OL_LOGINS, OL_PWSTATUS, OL_SUDOERS, OL_SSHD

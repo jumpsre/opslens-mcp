@@ -11,6 +11,7 @@ from opslens.executor import ExecResult, Transport, ssh_transport
 _PRIVILEGED = set(b"root wheel sudo admin docker disk lxd shadow".split())
 _SUDO_DIRS = {
     "ss": ("/sbin", "/bin", "/usr/sbin", "/usr/bin"),
+    "passwd": ("/bin", "/usr/bin"),
     "lslogins": ("/bin", "/usr/bin"),
     "cvtsudoers": ("/bin", "/usr/bin"),
     "sshd": ("/sbin", "/usr/sbin"),
@@ -28,6 +29,7 @@ _SUDO_CHECKS = (
     ("cron.users_sudo", "sudo-crontabs", "get_scheduled_tasks"),
     ("ctr.docker_sudo", "sudo-docker", "list_containers"),
     ("acct.lslogins_sudo", "sudo-logins", "get_accounts"),
+    ("acct.pwstatus_sudo", "sudo-pwstatus", "get_accounts"),
     ("sudo.rules_sudo", "sudo-sudoers", "get_sudo_rules"),
     ("ssh.effective_sudo", "sudo-sshd", "get_sshd_config"),
 )
@@ -105,6 +107,9 @@ def _denied(result: ExecResult) -> bool:
 def _sudo_access(name: str, tool: str, program: str, result: ExecResult) -> Check:
     if _denied(result):
         return Check(name, "WARN", f"Sudo denied, {tool} will use reduced access")
+    if (program == "passwd" and result.exit_code not in (None, 0, 127)
+            and not (result.failure or result.timed_out or result.truncated)):
+        return Check(name, "PASS", "passwd -S -a not supported on this host")
     if (program in {"docker", "lslogins", "cvtsudoers", "sshd"}
             and result.exit_code == 127
             and not (result.failure or result.timed_out or result.truncated)):

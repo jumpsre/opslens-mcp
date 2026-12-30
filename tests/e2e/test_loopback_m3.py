@@ -18,7 +18,7 @@ from tests.sshd_fixture import Loopback, sshd_fixture
 
 SUDO_ENTRIES = {
     "net.listen_sudo", "net.conn_sudo", "cron.users_sudo", "ctr.docker_sudo",
-    "acct.lslogins_sudo", "sudo.rules_sudo", "ssh.effective_sudo",
+    "acct.lslogins_sudo", "acct.pwstatus_sudo", "sudo.rules_sudo", "ssh.effective_sudo",
 }
 
 # contracts/python-api.md restricts the keys beyond the JSON schema's value checks.

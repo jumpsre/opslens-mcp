@@ -14,7 +14,7 @@
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,47}$"},
           "group": {"enum": ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime", "cluster", "security"]},
-          "milestone": {"enum": ["M1", "M2", "M3"]},
+          "milestone": {"enum": ["M1", "M2", "M3", "M5"]},
           "status": {"enum": ["frozen", "planned"]},
           "description": {"type": "string", "minLength": 10, "maxLength": 600},
           "input_schema": {"type": "object"},

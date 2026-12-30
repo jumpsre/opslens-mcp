@@ -1,0 +1,65 @@
+{
+  "tool": "summarize_middleware",
+  "valid": [
+    {
+      "host_ids": [
+        "app-01"
+      ]
+    },
+    {
+      "host_ids": [
+        "app-01",
+        "app-02",
+        "app-03"
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "host_ids": []
+    },
+    {
+      "host_ids": [
+        "app-01",
+        "app-01"
+      ]
+    },
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_ids": "app-01"
+    },
+    {
+      "host_ids": [
+        "app-01"
+      ],
+      "software": "redis"
+    },
+    {
+      "host_ids": [
+        "app-00",
+        "app-01",
+        "app-02",
+        "app-03",
+        "app-04",
+        "app-05",
+        "app-06",
+        "app-07",
+        "app-08",
+        "app-09",
+        "app-10",
+        "app-11",
+        "app-12",
+        "app-13",
+        "app-14",
+        "app-15",
+        "app-16",
+        "app-17",
+        "app-18",
+        "app-19",
+        "app-20"
+      ]
+    }
+  ]
+}

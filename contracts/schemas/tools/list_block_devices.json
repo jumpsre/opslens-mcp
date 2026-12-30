@@ -1,0 +1,104 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "total_count",
+    "devices",
+    "unused_candidates"
+  ],
+  "properties": {
+    "total_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "devices": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kname",
+          "parents",
+          "type",
+          "size_bytes",
+          "fstype",
+          "mountpoint",
+          "read_only",
+          "rotational",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "kname": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:+-]{1,64}$"
+          },
+          "parents": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:+-]{1,64}$"
+            }
+          },
+          "type": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fstype": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32
+          },
+          "mountpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "read_only": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "rotational": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "mounted",
+              "swap",
+              "has_children",
+              "formatted_unmounted",
+              "unformatted"
+            ]
+          }
+        }
+      }
+    },
+    "unused_candidates": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.:+-]{1,64}$"
+      }
+    }
+  }
+}

@@ -34,10 +34,9 @@ async def _account_data(ctx: ToolContext, rows: list[dict], groups: dict) -> dic
     failure = _failure(ctx, entry, result)
     logins = None
     if failure:
-        if not ctx.is_unsupported(result):
-            code = "PERMISSION_DENIED" if failure == "PERMISSION_DENIED" else "UNSUPPORTED"
-            detail = _STATUS_DETAIL if code == "PERMISSION_DENIED" else "lslogins is unavailable."
-            ctx.gap(code, detail, _STATUS_FIELD)
+        if failure != "UNSUPPORTED" or not ctx.is_unsupported(result):
+            detail = _STATUS_DETAIL if failure == "PERMISSION_DENIED" else "lslogins is unavailable."
+            ctx.gap(failure, detail, _STATUS_FIELD)
             return accounts.build_accounts(rows, groups, None)
     else:
         try:
@@ -45,7 +44,7 @@ async def _account_data(ctx: ToolContext, rows: list[dict], groups: dict) -> dic
         except PARSE_ERRORS:
             logins = None
         if not logins:
-            ctx.gap("UNSUPPORTED", "Password status records could not be parsed.", _STATUS_FIELD)
+            ctx.gap("PARSE_FAILED", "Password status records could not be parsed.", _STATUS_FIELD)
             return accounts.build_accounts(rows, groups, None)
         if skipped:
             ctx.gap("PARSE_FAILED", "Malformed password status rows skipped.", _STATUS_FIELD)

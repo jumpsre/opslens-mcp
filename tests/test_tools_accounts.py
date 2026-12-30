@@ -51,6 +51,23 @@ class AccountTests(SecurityToolCase):
         self.assertTrue(user["password_empty"])
         self.assertNotIn("Example service", str(result))
 
+    async def test_lslogins_failures_preserve_gap_without_fallback(self):
+        for options, expected in (
+            ({"code": 124}, "TIMEOUT"),
+            ({"stdout": fixture("accounts", "lslogins"), "truncated": True}, "TRUNCATED"),
+            ({"stdout": b"invalid"}, "PARSE_FAILED"),
+            ({"stdout": b""}, "PARSE_FAILED"),
+        ):
+            with self.subTest(expected=expected):
+                self.restart_gateway()
+                self.respond("acct.lslogins_sudo", **options)
+                result = await self.success("get_accounts")
+                self.assertEqual(self.calls, BASE_CALLS + [LOGINS])
+                gap, = result["gaps"]
+                self.assertEqual((gap["field"], gap["code"]), ("accounts[].password_empty", expected))
+                self.assertFalse(result["data"]["password_status_available"])
+                self.assertIsNone(result["data"]["password_empty_source"])
+
     async def test_unavailable_status(self):
         example = json.loads((EXAMPLES / "get_accounts.nosudo.valid.json").read_text())
         for host, code in (("plain", 0), ("app-01", 1), ("app-01", 2)):
@@ -173,5 +190,5 @@ class AccountTests(SecurityToolCase):
         self.assertEqual(result["data"]["total_count"], 2001)
         self.assertEqual(len(result["data"]["accounts"]), 2000)
         self.assertFalse(result["data"]["password_status_available"])
-        self.assertCountEqual([g["code"] for g in result["gaps"]], ["TRUNCATED", "UNSUPPORTED"])
+        self.assertCountEqual([g["code"] for g in result["gaps"]], ["TRUNCATED", "PARSE_FAILED"])
         self.assertNotIn("S3cr3t-EXAMPLE", str(result))

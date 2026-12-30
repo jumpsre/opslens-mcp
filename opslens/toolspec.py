@@ -305,10 +305,12 @@ _SPECS = (
         "get_accounts",
         "security",
         "Local accounts on a host: UID, primary group, home, login shell, whether the account can log in, "
-        "members of privileged groups, and (when the sudo rule is installed) password status: empty, "
-        "locked, last change and expiry policy. Password hashes are never read or returned. "
-        "password_status_available=false means the status fields are null and you cannot tell whether any "
-        "account has an empty password. Accounts from LDAP or other directories are not included.",
+        "members of privileged groups, and (when the sudo rules are installed) password status. Password "
+        "hashes are never read or returned. password_empty=true: the account logs in with no password. "
+        "password_locked=true: password login is impossible (SSH keys may still work). "
+        "password_empty=null: not determined for that account; do not report it as empty or as safe, see "
+        "gaps. password_status_available=false: every password field is null. LDAP/directory accounts are "
+        "not included.",
         _host_schema(),
     ),
     ToolSpec(

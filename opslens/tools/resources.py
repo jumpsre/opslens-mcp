@@ -5,8 +5,11 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from .. import pathpolicy
 from ..parsers import disk, host, resources
 from . import ToolContext, ToolError
+from .inventory import _failure, _redact
+from .processes import parse_listing
 
 _T = TypeVar("_T")
 _PERCENTAGES = ("busy_pct", "user_pct", "system_pct", "iowait_pct", "steal_pct")
@@ -89,6 +92,10 @@ async def get_resource_usage(
 
 
 async def get_disk_usage(ctx: ToolContext) -> dict[str, Any]:
+    path = ctx.arguments.get("path")
+    if path is not None and pathpolicy.is_secret_path(path):
+        raise ToolError("DENIED")
+
     df = await _required(ctx, "disk.df", disk.parse_df)
     inodes = await _read(ctx, "disk.inodes", disk.parse_df_inodes, "filesystems[].inodes_total")
     mounts = await _read(ctx, "disk.mounts", disk.parse_mounts, "filesystems[].read_only")
@@ -100,7 +107,47 @@ async def get_disk_usage(ctx: ToolContext) -> dict[str, Any]:
         for key in ("source", "mount", "fstype"):
             row[key] = ctx.redact_text(row[key])
     rows.sort(key=lambda row: row["mount"])
-    return {"filesystems": rows}
+    data: dict[str, Any] = {"filesystems": rows}
+    if path is not None:
+        data["path_lookup"] = await _path_lookup(ctx, path)
+    return data
 
 
-HANDLERS = {"get_resource_usage": get_resource_usage, "get_disk_usage": get_disk_usage}
+async def _path_lookup(ctx: ToolContext, path: str) -> dict[str, Any] | None:
+    entry = "disk.path_fs"
+    try:
+        result = await ctx.run(entry, path=path)
+        if _failure(ctx, entry, result) is None:
+            row = disk.parse_path_fs(result.stdout.decode(), path)
+            return _redact(ctx, row)
+    except ToolError as exc:
+        if exc.code != "UNAVAILABLE":
+            raise
+    except (UnicodeDecodeError, host.ParseError):
+        pass
+    ctx.gap("UNSUPPORTED", "Path not found or not accessible.", "path_lookup")
+    return None
+
+
+async def list_block_devices(ctx: ToolContext) -> dict[str, Any]:
+    entry = "disk.blockdev"
+    snapshot = parse_listing(ctx, entry, await ctx.run(entry), "devices", disk.parse_lsblk)
+    if snapshot.skipped:
+        ctx.gap("PARSE_FAILED", "Malformed block device rows skipped.", "devices")
+    truncated = snapshot.truncated
+    for device in snapshot.data["devices"]:
+        for field, limit in (("name", 128), ("type", 16), ("fstype", 32), ("mountpoint", 256)):
+            if device[field] is not None:
+                value = ctx.redact_text(device[field])
+                device[field] = value[:limit]
+                truncated |= len(value) > limit
+    if truncated:
+        ctx.gap("TRUNCATED", "Block device inventory truncated.", "devices")
+    return snapshot.data
+
+
+HANDLERS = {
+    "get_resource_usage": get_resource_usage,
+    "get_disk_usage": get_disk_usage,
+    "list_block_devices": list_block_devices,
+}

@@ -185,9 +185,10 @@ class Gateway:
         if audit is None:
             return _error(request_id, "AUDIT_UNAVAILABLE")
         if args:
-            # Keep the original filter local even when the request was rate limited.
+            # Keep original values local even when the request was rate limited.
             try:
-                for key in ("label", "contains"):
+                fields = ("path",) if name == "get_disk_usage" else ("label", "contains")
+                for key in fields:
                     if key in args:
                         args = {**args, key: ctx.redact_text(args[key])}
             except ToolError as exc:

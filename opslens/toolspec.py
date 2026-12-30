@@ -82,8 +82,18 @@ _SPECS = (
         "resources",
         "Space and inode usage for every real filesystem mounted on one host (pseudo filesystems such "
         "as proc, sysfs, tmpfs and overlay are omitted), including filesystem type and whether it is "
-        "mounted read-only.",
-        _host_schema(),
+        "mounted read-only. With the optional path argument it also reports which filesystem that path "
+        "lives on (path_lookup), for example to tell whether a data directory is on the system disk. "
+        "Only filesystem metadata is read, never file contents.",
+        _host_schema(
+            path={
+                "type": "string",
+                "pattern": _PATH_PATTERN,
+                "description": (
+                    "Optional absolute path, for example /var/lib/mysql. Reports the filesystem holding it."
+                ),
+            },
+        ),
     ),
     ToolSpec(
         "list_processes",
@@ -399,6 +409,42 @@ _SPECS = (
             },
         ),
     ),
+    ToolSpec(
+        "list_block_devices",
+        "resources",
+        "Block devices on one host (disks, partitions, LVM volumes, RAID, multipath) with size, "
+        "filesystem type, mount point and parent devices, as reported by lsblk. Each device has a "
+        "state: mounted, swap, has_children, formatted_unmounted or unformatted. unused_candidates "
+        "lists devices of at least 1 GiB that are neither mounted nor used by another device: likely "
+        "unused data disks. This is a candidate list, not proof: a raw device may be used directly by a "
+        "database, Ceph or a virtual machine.",
+        _host_schema(),
+    ),
+    ToolSpec(
+        "summarize_middleware",
+        "cluster",
+        "Cross-host inventory of cluster-capable software (redis, mysql/mariadb, postgres, rabbitmq, "
+        "minio, kafka and the rest of the get_cluster_evidence list) over up to 20 hosts at once. "
+        "Instances that are connected to each other are grouped into one deployment, so "
+        "deployment_count answers how many separate sets exist. Each deployment lists its nodes, "
+        "whether it has a single node, and which clients were connected at that moment. "
+        "no_clients_observed is a snapshot, not proof that nobody uses it. Hosts not passed in host_ids "
+        "are invisible: include every host of the environment.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["host_ids"],
+            "properties": {
+                "host_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": True,
+                    "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+                },
+            },
+        },
+    ),
 )
 
 TOOL_SPECS: Mapping[str, ToolSpec] = MappingProxyType({spec.name: spec for spec in _SPECS})
@@ -416,6 +462,17 @@ def _validate(value: Any, schema: Mapping[str, Any], path: str) -> list[str]:
                 errors.extend(_validate(item, properties[key], f"{path}.{key}"))
             elif schema.get("additionalProperties") is False:
                 errors.append(f"{path}: unexpected field")
+        return errors
+    if kind == "array":
+        if not isinstance(value, list):
+            return [f"{path}: expected array"]
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
+            return [f"{path}: item count out of range"]
+        errors = []
+        if schema.get("uniqueItems") and any(item in value[:i] for i, item in enumerate(value)):
+            errors.append(f"{path}: duplicate items")
+        for i, item in enumerate(value):
+            errors.extend(_validate(item, schema["items"], f"{path}[{i}]"))
         return errors
     if kind == "integer":
         if type(value) is not int:

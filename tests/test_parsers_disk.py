@@ -59,3 +59,58 @@ class DiskTests(unittest.TestCase):
             for value in ["", *(header + row for row in rows)]:
                 with self.subTest(parser=parser.__name__, value=value), self.assertRaises(ParseError):
                     parser(value)
+
+    def test_ubuntu_block_devices(self):
+        result = disk.parse_lsblk((FIXTURES / "ubuntu2404-blockdev.txt").read_text())
+        self.assertFalse(result.skipped or result.truncated)
+        data = result.data
+        self.assertEqual(validate(data, load(SCHEMAS / "tools/list_block_devices.json")), [])
+        self.assertEqual(data["total_count"], 5)
+        self.assertEqual(data["unused_candidates"], [])
+        self.assertEqual([d["state"] for d in data["devices"]], [
+            "has_children", "unformatted", "mounted", "unformatted", "mounted",
+        ])
+        self.assertEqual(data["devices"][2], {
+            "name": "sda2", "kname": "sda2", "parents": ["sda"], "type": "part",
+            "size_bytes": 107371036672, "fstype": "ext4", "mountpoint": "/",
+            "read_only": False, "rotational": True, "state": "mounted",
+        })
+
+    def test_topology(self):
+        text = (FIXTURES / "topology-blockdev.txt").read_text()
+        data = disk.parse_lsblk(text + text).data
+        self.assertEqual(data["total_count"], 8)
+        self.assertEqual(data["unused_candidates"], ["sdc", "sdd", "sdg"])
+        devices = data["devices"]
+        self.assertEqual([d["state"] for d in devices], [
+            "has_children", "has_children", "mounted", "unformatted", "formatted_unmounted",
+            "swap", "unformatted", "formatted_unmounted",
+        ])
+        self.assertEqual(devices[2]["name"], "vg-data")
+        self.assertEqual(devices[2]["parents"], ["sdb1"])
+        self.assertIsNone(devices[5]["mountpoint"])
+        self.assertEqual(devices[6]["parents"], ["sde", "sdf"])
+        self.assertEqual(devices[7]["type"], "disk")
+        self.assertIsNone(devices[7]["read_only"])
+        self.assertIsNone(devices[7]["rotational"])
+
+    def test_candidate_exclusions_and_invalid_rows(self):
+        row = (FIXTURES / "ubuntu2404-blockdev.txt").read_text().splitlines()[0]
+        for kind in ("rom", "loop"):
+            self.assertEqual(disk.parse_lsblk(row.replace("disk", kind)).data["unused_candidates"], [])
+        for bad in ("", "invalid", row[:-1], row.replace("sda", "a/b"), row.replace('SIZE="', 'SIZE="-')):
+            with self.subTest(bad=bad), self.assertRaises(ParseError):
+                disk.parse_lsblk(bad)
+
+    def test_path_filesystem(self):
+        text = (FIXTURES / "ubuntu2404-path_fs.txt").read_text()
+        self.assertEqual(disk.parse_path_fs(text, "/var/lib/mysql"), {
+            "path": "/var/lib/mysql", "mount": "/", "on_root_filesystem": True,
+            "source": "/dev/sda2", "fstype": "ext4", "size_bytes": 105086115840,
+            "used_bytes": 12713504768, "avail_bytes": 86987284480, "used_pct": 13,
+        })
+        proc = disk.parse_path_fs(text + (FIXTURES / "proc-path_fs.txt").read_text(), "/proc/self")
+        self.assertEqual((proc["mount"], proc["used_pct"], proc["on_root_filesystem"]), ("/proc", 0, False))
+        for bad in ("", text + "bad", text.replace("13%", "101%")):
+            with self.assertRaises(ParseError):
+                disk.parse_path_fs(bad, "/data")

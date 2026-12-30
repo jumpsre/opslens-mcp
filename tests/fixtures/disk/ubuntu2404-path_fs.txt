@@ -1,0 +1,2 @@
+Filesystem     Type     1-blocks        Used   Available Capacity Mounted on
+/dev/sda2      ext4 105086115840 12713504768 86987284480      13% /

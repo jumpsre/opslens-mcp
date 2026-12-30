@@ -87,6 +87,10 @@ _ENTRIES = (
     Entry("host.addresses", ("ip", "-o", "addr", "show"), False),
     Entry("res.loadavg", ("cat", "/proc/loadavg"), False),
     Entry("res.stat", ("cat", "/proc/stat"), False),
+    Entry("disk.blockdev", (
+        "lsblk", "-P", "-b", "-o", "NAME,KNAME,PKNAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,RO,ROTA",
+    ), False),
+    Entry("disk.path_fs", ("df", "-PT", "-B1", "--", "{path}"), False, params={"path": _PATH}),
     Entry("disk.df", ("df", "-PT", "-B1"), False),
     Entry("disk.inodes", ("df", "-Pi"), False),
     Entry("disk.mounts", ("cat", "/proc/mounts"), False),

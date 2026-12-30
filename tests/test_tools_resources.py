@@ -119,6 +119,7 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
                 self.outputs["disk.df"] = replace(df, stdout=b"\n".join([header, *reversed(rows)]))
                 result = await self.call(DISK)
                 self.assertFalse(result["partial"])
+                self.assertEqual(list(result["data"]), ["filesystems"])
                 root, other = result["data"]["filesystems"]
                 self.assertEqual((root["mount"], root["used_pct"]), ("/", 25))
                 self.assertEqual((other["mount"], other["inodes_total"], other["read_only"]),
@@ -194,3 +195,88 @@ class ResourceTests(unittest.IsolatedAsyncioTestCase):
                     result = await self.call(tool, args)
                     self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
                     self.assertEqual(self.calls, [])
+
+    async def test_denied_path_never_connects(self):
+        for path in ("/etc/shadow", "/root/.ssh/id_rsa", "/proc/self"):
+            result = await self.call(DISK, {"host_id": "app-01", "path": path})
+            self.assertEqual(result["error"]["code"], "DENIED")
+            self.assertEqual(self.calls, [])
+
+    async def test_path_lookup(self):
+        path = "/var//lib/mysql"
+        argv = ("df", "-PT", "-B1", "--", path)
+        self.entries[argv] = "disk.path_fs"
+        for fixture, mount in (("ubuntu2404", "/"), ("proc", "/proc")):
+            self.load("rocky8")
+            raw = (FIXTURES / "disk" / f"{fixture}-path_fs.txt").read_bytes()
+            self.outputs["disk.path_fs"] = replace(self.outputs["disk.df"], stdout=raw)
+            result = await self.call(DISK, {"host_id": "app-01", "path": path})
+            self.assertFalse(result["partial"])
+            lookup = result["data"]["path_lookup"]
+            self.assertEqual((lookup["path"], lookup["mount"]), (path, mount))
+            self.assertEqual(lookup["on_root_filesystem"], mount == "/")
+            self.assertEqual(self.calls, [*(catalog.render(key) for key in ENTRIES[4:]), argv])
+
+    async def test_path_lookup_failure(self):
+        path = "/nonexistent/x"
+        self.entries[catalog.render("disk.path_fs", path=path)] = "disk.path_fs"
+        baseline = (await self.call(DISK))["data"]["filesystems"]
+        df = self.outputs["disk.df"]
+        for failure in (replace(df, exit_code=1, stdout=b""), replace(df, stdout=b"bad"),
+                        replace(df, failure="connect"), replace(df, truncated=True)):
+            self.outputs["disk.path_fs"] = failure
+            result = await self.call(DISK, {"host_id": "app-01", "path": path})
+            self.assertEqual(result["data"], {"filesystems": baseline, "path_lookup": None})
+            self.assertEqual(result["gaps"], [{
+                "code": "UNSUPPORTED", "field": "path_lookup", "detail": "Path not found or not accessible.",
+            }])
+
+    async def test_block_devices(self):
+        argv = catalog.render("disk.blockdev")
+        self.entries[argv] = "disk.blockdev"
+        raw = (FIXTURES / "disk/ubuntu2404-blockdev.txt").read_bytes()
+        self.outputs["disk.blockdev"] = replace(self.outputs["disk.df"], stdout=raw)
+        result = await self.call("list_block_devices")
+        self.assertEqual(self.calls, [argv])
+        self.assertEqual(result["gaps"], [])
+        self.assertEqual(result["data"]["unused_candidates"], [])
+        self.assertEqual(result["data"]["total_count"], 5)
+        for status in (0, 1, 127):
+            self.outputs["disk.blockdev"] = replace(self.outputs["disk.df"], stdout=b"bad", exit_code=status)
+            result = await self.call("list_block_devices")
+            self.assertEqual(result["error"]["code"], "UNSUPPORTED")
+
+    async def test_truncated_devices_and_skipped_rows(self):
+        self.entries[catalog.render("disk.blockdev")] = "disk.blockdev"
+        row = (FIXTURES / "disk/ubuntu2404-blockdev.txt").read_text().splitlines()[0]
+        rows = [row.replace("sda", f"d{i}") for i in range(501)]
+        rows[-1] = rows[-1].replace('PKNAME=""', 'PKNAME="d0"')
+        raw = "\n".join(["invalid", *rows]).encode()
+        self.outputs["disk.blockdev"] = replace(self.outputs["disk.df"], stdout=raw)
+        result = await self.call("list_block_devices")
+        self.assertEqual({gap["code"] for gap in result["gaps"]}, {"PARSE_FAILED", "TRUNCATED"})
+        data = result["data"]
+        self.assertEqual(data["total_count"], 501)
+        self.assertEqual(len(data["devices"]), 500)
+        self.assertEqual(data["devices"][0]["state"], "has_children")
+        self.assertEqual(data["unused_candidates"], [f"d{i}" for i in range(1, 500)])
+
+    async def test_disk_path_redaction(self):
+        path = "/data/password=S3cr3t-EXAMPLE"
+        self.entries[catalog.render("disk.path_fs", path=path)] = "disk.path_fs"
+        self.outputs["disk.path_fs"] = self.outputs["disk.df"]
+        result = await self.call(DISK, {"host_id": "app-01", "path": path})
+        self.assertIn("[REDACTED]", result["data"]["path_lookup"]["path"])
+        self.assertNotIn("S3cr3t-EXAMPLE", str(self.gateway.audit.list_events()))
+        self.assertEqual(self.calls[-1][-1], path)
+
+    async def test_block_device_redaction(self):
+        self.entries[catalog.render("disk.blockdev")] = "disk.blockdev"
+        raw = (FIXTURES / "disk/ubuntu2404-blockdev.txt").read_bytes()
+        raw = raw.replace(b"/snap/bare/5", b"/password=S3cr3t-EXAMPLE")
+        self.outputs["disk.blockdev"] = replace(self.outputs["disk.df"], stdout=raw)
+        result = await self.call("list_block_devices")
+        self.assertIn("[REDACTED]", result["data"]["devices"][-1]["mountpoint"])
+        with patch("opslens.redact.redact_text", side_effect=ValueError):
+            result = await self.call("list_block_devices")
+        self.assertEqual(result["error"]["code"], "REDACTION_FAILED")

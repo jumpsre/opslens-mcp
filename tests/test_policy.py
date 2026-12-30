@@ -23,6 +23,7 @@ class PolicyTests(unittest.TestCase):
             "list_hosts": ((), (), ()),
             "get_host_facts": ((), (), ()),
             "get_resource_usage": ((), (), ()),
+            "list_block_devices": ((), (), ()),
             "get_disk_usage": ((), (), ()),
             "list_processes": ((), ("cmdline",), None),
             "list_services": ((), (), None),

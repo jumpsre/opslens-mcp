@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = (ROOT / "README.md", ROOT / "docs" / "client-setup.md", ROOT / "docs" / "onboarding.md")
+DOCS = (ROOT / "README.md", ROOT / "docs" / "client-setup.md", ROOT / "docs" / "onboarding.md",
+        ROOT / "docs" / "deploy-http.md")
 V01 = sorted((ROOT / "docs").glob("[01][0-9]-*.md"))
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 

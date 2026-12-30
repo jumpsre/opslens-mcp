@@ -37,6 +37,16 @@ sudo chmod 0600 /home/opslens-ro/.ssh/authorized_keys
 
 账户**不得**加入这些组：`root`、`wheel`、`sudo`、`admin`、`docker`、`disk`、`lxd`、`shadow`。接入检查会拒绝这样的账户。
 
+### 限定来源地址
+
+`authorized_keys` 条目可以再加 `from=`，只允许指定地址使用这把密钥。OpsLens 部署在运维节点上时（见 [deploy-http.md](deploy-http.md)）建议加上，值为运维节点的地址：
+
+```
+restrict,from="10.20.0.5" ssh-ed25519 AAAA... opslens-ro
+```
+
+这样即使私钥被带离运维节点，也无法从别处登录。`from=` 支持多个地址和 CIDR，用逗号分隔。
+
 ## 三、放置 sudoers 文件（管理员执行，可选但建议）
 
 没有这份文件，OpsLens 仍可工作，但下表的工具只能给出不完整的结果，并会在结果中说明原因。

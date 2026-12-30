@@ -7,18 +7,21 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 from contextlib import closing
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from itertools import chain
 from pathlib import Path
 
-from opslens.audit import _timestamp
+from opslens.audit import AuditStore, _timestamp
+from opslens.auth import new_token, token_digest
 from opslens.checkhost import check_host
 from opslens.config import Config, ConfigError, load
 from opslens.executor import control_dir
+from opslens.policy import effective_sensitivity, host_in_scope
 
 
 def _evidence_id(value: str) -> str:
@@ -36,9 +39,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--config")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="Run the stdio MCP service")
+    http = commands.add_parser("serve-http", help="Run the HTTP MCP service")
+    token = commands.add_parser("token", help="Generate credentials")
+    token.add_subparsers(required=True).add_parser("new", help="Print a new token and its digest")
+    principal = commands.add_parser("principal", help="Review HTTP access")
+    review = principal.add_subparsers(dest="action", required=True)
+    listing = review.add_parser("list", help="List configured principals")
+    detail = review.add_parser("show", help="Show effective host permissions")
+    detail.add_argument("name")
     check = commands.add_parser("check-host", help="Check a configured host")
     check.add_argument("host_id")
     audit = commands.add_parser("audit", help="List matching audit events")
+    filters = audit.add_mutually_exclusive_group()
+    filters.add_argument("--auth", action="store_true", help="List authentication failures")
+    filters.add_argument("--host", metavar="HOST_ID")
     evidence = commands.add_parser("evidence", help="Inspect or export stored evidence")
     actions = evidence.add_subparsers(dest="action", required=True)
     show = actions.add_parser("show", help="Show evidence and verify its digest")
@@ -48,10 +62,10 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--ids", type=_evidence_ids, metavar="ID,ID,...")
     for command in (audit, export):
         command.add_argument("--since", type=_timestamp, metavar="ISO8601")
-        command.add_argument("--host", metavar="HOST_ID")
-    for command in (serve, check, audit, evidence, show, export):
+    export.add_argument("--host", metavar="HOST_ID")
+    for command in (serve, http, check, audit, evidence, show, export, principal, listing, detail):
         command.add_argument("--config", default=argparse.SUPPRESS)
-    for command in (check, audit, show):
+    for command in (check, audit, show, listing, detail):
         command.add_argument("--json", action="store_true")
     return parser
 
@@ -66,7 +80,90 @@ def _serve(config: Config) -> int:
     return 0
 
 
-def _print_events(events: sqlite3.Cursor, as_json: bool) -> None:
+def _tls_mode(path: str | None, field: str) -> int:
+    try:
+        mode = os.stat(path).st_mode if path else 0
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Cannot access server.{field} file.") from exc
+    if not stat.S_ISREG(mode):
+        raise ConfigError(f"server.{field} must be a regular file.")
+    return mode
+
+
+def _serve_http(config: Config) -> int:
+    server = config.server
+    if server is None:
+        raise ConfigError("HTTP service requires [server].")
+    if not config.principals:
+        raise ConfigError("HTTP service requires at least one principal.")
+    if not server.behind_proxy:
+        _tls_mode(server.tls_cert, "tls_cert")
+        if _tls_mode(server.tls_key, "tls_key") & (stat.S_IRGRP | stat.S_IROTH):
+            raise ConfigError("TLS private key (server.tls_key) must not be readable by group or others.")
+
+    control_dir(config)
+    try:
+        root = Path(config.state_dir)
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = root / "audit.sqlite"
+        # AuditStore sets mode 0600 on open, even for a privileged process.
+        if path.exists() and not path.lstat().st_mode & stat.S_IWUSR:
+            raise ConfigError("The audit database is read-only.")
+        # Opening AuditStore checks write access and runs schema setup under BEGIN IMMEDIATE.
+        AuditStore(path).close()
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        raise ConfigError("Cannot open audit database for writing.") from exc
+
+    try:
+        from opslens.server_http import run
+    except ImportError as exc:
+        raise ConfigError("Cannot load HTTP service. Check the HTTP installation.") from exc
+    run(config)
+    return 0
+
+
+def _principal(config: Config, args: argparse.Namespace) -> int:
+    if args.action == "list":
+        today = date.fromtimestamp(time.time())
+        columns = ("name", "expires", "expired", "host_count", "tool_groups", "min_sensitivity")
+        rows = [
+            {
+                "name": caller.name,
+                "expires": caller.expires.isoformat() if caller.expires else None,
+                "expired": caller.expires is not None and today > caller.expires,
+                "host_count": sum(host_in_scope(host, caller) for host in config.hosts.values()),
+                "tool_groups": caller.tool_groups,
+                "min_sensitivity": caller.min_sensitivity,
+            }
+            for caller in config.principals.values()
+        ]
+    else:
+        caller = config.principals.get(args.name)
+        if caller is None:
+            print("Unknown principal.", file=sys.stderr)
+            return 1
+        columns = ("host_id", "sensitivity", "tool_groups")
+        rows = [
+            {
+                "host_id": host.host_id,
+                "sensitivity": effective_sensitivity(host, caller),
+                "tool_groups": tuple(group for group in host.tool_groups
+                                     if caller.tool_groups is None or group in caller.tool_groups),
+            }
+            for host in config.hosts.values() if host_in_scope(host, caller)
+        ]
+    if args.json:
+        print(json.dumps(rows))
+    else:
+        print(*columns, sep="\t")
+        for row in rows:
+            groups = row["tool_groups"]
+            row["tool_groups"] = "*" if groups is None else ",".join(groups) or "-"
+            print(*(row[key] if row[key] is not None else "-" for key in columns), sep="\t")
+    return 0
+
+
+def _print_events(events: sqlite3.Cursor, as_json: bool, auth: bool) -> None:
     if as_json:
         print("[", end="")
         for index, event in enumerate(events):
@@ -75,7 +172,9 @@ def _print_events(events: sqlite3.Cursor, as_json: bool) -> None:
             print(json.dumps(dict(event)), end="")
         print("]")
         return
-    columns = ("phase", "subject", "host_id", "tool", "status", "request_id")
+    columns = ("phase", "subject", "host_id", "tool", "status", "request_id", "source")
+    if auth:
+        columns = ("source", "reason", "count")
     print("time_utc", *columns, sep="\t")
     for event in events:
         timestamp = datetime.fromtimestamp(event["ts"], timezone.utc).isoformat()
@@ -156,9 +255,18 @@ def _evidence(db: sqlite3.Connection, args: argparse.Namespace) -> int:
 
 
 def _audit(db: sqlite3.Connection, args: argparse.Namespace) -> int:
-    query = """SELECT seq, request_id, phase, ts, subject, tool, host_id, arguments, status,
-                      commands, duration_ms, bytes_out, redactions, config_digest
-               FROM audit_event WHERE 1"""
+    # Read-only CLI queries cannot migrate a version 1 database.
+    legacy = db.execute("SELECT max(version) FROM schema_meta").fetchone()[0] == 1
+    if args.auth:
+        if legacy:
+            print("[]" if args.json else "No audit events.")
+            return 0
+        query = "SELECT seq, ts, source, reason, count FROM auth_event WHERE 1"
+    else:
+        query = """SELECT seq, request_id, phase, ts, subject, tool, host_id, arguments, status,
+                          commands, duration_ms, bytes_out, redactions, config_digest, """
+        query += "NULL AS source" if legacy else "source"
+        query += " FROM audit_event WHERE 1"
     params = []
     if args.host is not None:
         query += " AND host_id = ?"
@@ -167,7 +275,7 @@ def _audit(db: sqlite3.Connection, args: argparse.Namespace) -> int:
         query += " AND ts >= ?"
         params.append(args.since)
     query += " ORDER BY ts, seq"
-    _print_events(db.execute(query, params), args.json)
+    _print_events(db.execute(query, params), args.json, args.auth)
     return 0
 
 
@@ -196,11 +304,20 @@ def main(argv: list[str] | None = None) -> int:
         args = _parser().parse_args(argv)
     except SystemExit as exc:
         return int(exc.code)
+    if args.command == "token":
+        value = new_token()
+        print(value)
+        print(f'digest = "{token_digest(value)}"')
+        return 0
     path = args.config or os.environ.get("OPSLENS_CONFIG") or "~/.config/opslens/config.toml"
     try:
         config = load(path)
         if args.command in ("audit", "evidence"):
             return _read_records(config, args)
+        if args.command == "principal":
+            return _principal(config, args)
+        if args.command == "serve-http":
+            return _serve_http(config)
         control_dir(config)
         if args.command == "serve":
             return _serve(config)

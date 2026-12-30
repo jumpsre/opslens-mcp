@@ -194,3 +194,13 @@
 | F-9 | 没装 docker 的主机上 `sudo-docker` 显示 `WARN Sudo denied` | 次要，提示有误导性 | 程序不存在时 sudo 无法把命令解析到模板中的任何路径，按"无规则"处理并要求口令，与规则缺失无法区分 |
 
 仍为 NOT RUN：`sudo docker ps`（无 docker）；RHEL 系上 `passwd -S -a` 的用法错误路径；util-linux 低于 2.38 的旧语义路径；其他发行版。
+
+### F-8、F-9 修复后的真机确认（v0.2.0rc1 发布之后）
+
+187.3 升级到含 BE-062 的版本后，用户以服务账户重跑 `check-host target-04`：14 项中 13 项 PASS、1 项 WARN，无 FAIL。
+
+| 检查 | 结果 |
+|---|---|
+| `sudo-rules`：`Only approved sudo commands`（真实 `sudo -l` 输出含 `\=` 转义） | PASS |
+| `sudo-docker`：`Sudo denied or Docker not installed, …`（187.4 未装 docker，属预期） | WARN，提示已更正 |
+| 其余 12 项（连接、账户、组、家目录、七条 sudo 命令、日志组） | PASS |

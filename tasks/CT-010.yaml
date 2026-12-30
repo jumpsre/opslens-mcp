@@ -1,0 +1,25 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-010
+title: 契约 0.6.0：账户口令状态按真机结果修正（F-6、F-7）
+owner: claude
+type: docs
+risk: low
+depends_on: [CT-009]
+contracts: [contracts/catalog.md, contracts/python-api.md, contracts/tools.json]
+context_files: [docs/reports/integration-2026-12-30-m4.md]
+description: |
+  只读账户真机测试（integration-2026-12-30-m4.md 第 9 节）发现 get_accounts 的两个缺陷。用户 2026-12-30 决定：
+  F-6 采用方案 A 加 B（按 lslogins 版本判断语义；新增 sudo 命令 passwd -S -a）；F-7 批准把 sudo 命令改为
+  lslogins -p -a --export --time-format=iso。本卡修订契约与规范文字，实现另行拆卡。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.6.0 记录与 sudo 命令审批记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+network: false

@@ -188,6 +188,7 @@ class Snapshot:
     peers: list[dict]
     addresses: list[dict]
     attribution: str
+    connections_complete: bool = True
 
 
 def _components(edges: dict[int, set[int]]) -> list[list[int]]:
@@ -237,12 +238,62 @@ def instances(host_id: str, snapshot: Snapshot) -> dict[str, list[dict]]:
     return result
 
 
-def _address_table(snapshots: dict[str, Snapshot]) -> dict[str, str]:
+def _address_table(snapshots: dict[str, Snapshot]) -> tuple[dict[str, str], bool]:
     owners = defaultdict(set)
     for host, snapshot in snapshots.items():
         for row in snapshot.addresses:
             owners[row["address"]].add(host)
-    return {addr: next(iter(hosts)) for addr, hosts in owners.items() if len(hosts) == 1}
+    unique = {}
+    conflict = False
+    for address, hosts in owners.items():
+        if len(hosts) == 1:
+            unique[address] = next(iter(hosts))
+        else:
+            ip = ip_address(address)
+            if not (ip.is_link_local or ip.is_loopback):
+                conflict = True
+    return unique, conflict
+
+
+def _client_counts(groups: list[list[int]], nodes: list[dict], inbound: dict,
+                   internal: set) -> tuple[list[set[str]], list[int], list[int]]:
+    # A shared endpoint can belong to many deployments. A bit per deployment
+    # lets us exclude internal peers and deduplicate addresses in one pass.
+    membership = defaultdict(int)
+    for index, group in enumerate(groups):
+        for member in group:
+            node = nodes[member]
+            for port in node["listening_ports"]:
+                membership[node["host_id"], port] |= 1 << index
+
+    scoped = defaultdict(int)
+    external = defaultdict(int)
+    local = Counter()
+    for endpoint, connections in inbound.items():
+        mask = membership[endpoint]
+        for remote, address in connections:
+            if (endpoint, remote) in internal:
+                continue
+            if remote[0] is None:
+                external[address] |= mask
+                continue
+            clients = mask & ~membership.get(remote, 0)
+            if remote[0] == endpoint[0]:
+                local[clients] += 1
+            else:
+                scoped[remote[0]] |= clients
+
+    def totals(counts: Counter) -> list[int]:
+        result = [0] * len(groups)
+        for mask, count in counts.items():
+            while mask:
+                bit = mask & -mask
+                result[bit.bit_length() - 1] += count
+                mask ^= bit
+        return result
+
+    hosts = [{host for host, mask in scoped.items() if mask & (1 << i)} for i in range(len(groups))]
+    return hosts, totals(Counter(external.values())), totals(local)
 
 
 def _deployments(name: str, category: str, nodes: list[dict], snapshots: dict[str, Snapshot],
@@ -290,27 +341,18 @@ def _deployments(name: str, category: str, nodes: list[dict], snapshots: dict[st
                 inbound[local].append((remote, address))
 
     deployments = []
-    for group in _components(edges):
+    groups = _components(edges)
+    scoped, external, local = _client_counts(groups, nodes, inbound, internal)
+    for index, group in enumerate(groups):
         members = [nodes[i] for i in group]
         hosts = {n["host_id"] for n in members}
-        endpoints = {(n["host_id"], port) for n in members for port in n["listening_ports"]}
-        known = all(n["listening_ports"] for n in members)
-        clients, others = set(), set()
-        local_count = 0
-        for endpoint in endpoints:
-            for remote, address in inbound[endpoint]:
-                if remote in endpoints or (endpoint, remote) in internal:
-                    continue
-                if remote[0] == endpoint[0]:
-                    local_count += 1
-                elif remote[0] is not None:
-                    clients.add(remote[0])
-                else:
-                    others.add(address)
+        known = all(n["listening_ports"] and snapshots[n["host_id"]].connections_complete
+                    for n in members)
+        clients, other_count, local_count = scoped[index], external[index], local[index]
         flags = []
         if len(group) == 1:
             flags.append("single_node")
-        if known and not (clients or others or local_count):
+        if known and not (clients or other_count or local_count):
             flags.append("no_clients_observed")
         if len(hosts) < len(group):
             flags.append("co_located_instances")
@@ -319,22 +361,27 @@ def _deployments(name: str, category: str, nodes: list[dict], snapshots: dict[st
             "nodes": members, "flags": flags,
             "clients": {
                 "in_scope_hosts": sorted(clients),
-                "other_address_count": len(others) if known else None,
+                "other_address_count": other_count if known else None,
                 "local_connection_count": local_count if known else None,
             },
         })
     return deployments
 
 
-def summarize(snapshots: dict[str, Snapshot], statuses: dict[str, str]) -> tuple[dict, bool]:
-    owners = _address_table(snapshots)
+_MAX_INSTANCES_PER_HOST_SOFTWARE = 256
+
+
+def summarize(snapshots: dict[str, Snapshot], statuses: dict[str, str]) -> tuple[dict, bool, bool]:
+    owners, conflict = _address_table(snapshots)
+    truncated = False
     by_name = defaultdict(list)
     for host, snapshot in snapshots.items():
         for name, nodes in instances(host, snapshot).items():
-            by_name[name].extend(nodes)
+            if len(nodes) > _MAX_INSTANCES_PER_HOST_SOFTWARE:
+                truncated = True
+            by_name[name].extend(nodes[:_MAX_INSTANCES_PER_HOST_SOFTWARE])
     categories = {rule.name: rule.category for rule in KNOWN_SOFTWARE}
     software, deployments = [], []
-    truncated = False
     for name, nodes in sorted(by_name.items()):
         category = categories[name]
         groups = _deployments(name, category, nodes, snapshots, owners)
@@ -358,4 +405,4 @@ def summarize(snapshots: dict[str, Snapshot], statuses: dict[str, str]) -> tuple
     hosts = [{"host_id": host, "status": status,
               "attribution": snapshots[host].attribution if host in snapshots else None}
              for host, status in statuses.items()]
-    return {"hosts": hosts, "software": software, "deployments": deployments}, truncated
+    return {"hosts": hosts, "software": software, "deployments": deployments}, truncated, conflict

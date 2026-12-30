@@ -186,7 +186,7 @@ class MiddlewareParserTests(unittest.TestCase):
         return {"local_port": local, "remote_address": address, "remote_port": remote, "pid": pid}
 
     def summary(self, truncated=False, **snapshots):
-        data, limited = summarize(snapshots, dict.fromkeys(snapshots, "ok"))
+        data, limited, _ = summarize(snapshots, dict.fromkeys(snapshots, "ok"))
         self.assertEqual(limited, truncated)
         self.assertEqual(validate(data, load(SCHEMAS / "tools/summarize_middleware.json")), [])
         return data

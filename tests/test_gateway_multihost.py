@@ -1,6 +1,8 @@
 import asyncio
 import json
 import tempfile
+import threading
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -8,6 +10,7 @@ from unittest.mock import patch
 
 from contracts.validate import check_result
 from opslens import catalog, policy
+from opslens.parsers import cluster
 from opslens.config import Config, HostConfig, Principal
 from opslens.executor import ExecResult
 from opslens.gateway import Gateway, TOOLS
@@ -41,6 +44,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         config = Config(directory.name, 30, 180, 100, 6, 5, hosts, "digest", principals=principals)
         self.calls = []
         self.failures = {}
+        self.overrides = {}
         self.gateway = Gateway(config, self.transport, clock=lambda: 0)
         self.addCleanup(self.gateway.close)
 
@@ -51,13 +55,16 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
             raise failure
         if failure:
             return failure
+        if (host.host_id, argv) in self.overrides:
+            return self.overrides[host.host_id, argv]
         peer = "192.0.2.2" if host.host_id == "app-01" else "192.0.2.1"
         owner = ' users:(("redis",pid=42,fd=4))' if sudo else ""
         output = {
             catalog.render("proc.list"): "42 1 redis 0 0 1 1 redis.service redis-server --example\n",
             catalog.render("proc.comm"): "42 redis-server\n",
             catalog.render("net.listen"): f"tcp LISTEN 0 1 *:6379 *:*{owner}\n",
-            catalog.render("net.conn"): f"0 0 {host.address}:41000 {peer}:6379{owner}\n",
+            catalog.render("net.conn"): f"0 0 {host.address}:41000 {peer}:6379{owner}\n"
+                                        f"0 0 {host.address}:6379 203.0.113.99:50001\n",
             catalog.render("host.addresses"): f"2: eth0 inet {host.address}/24 scope global\n",
         }[argv]
         return ExecResult(0, output.encode(), b"", False, False, None)
@@ -67,6 +74,11 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(check_result(result), [])
         return result
 
+    def audit_end(self, request_id):
+        event, = [row for row in self.gateway.audit.list_events()
+                  if row["request_id"] == request_id and row["phase"] == "END"]
+        return event
+
     async def test_denials(self):
         for target in ("missing", "outside", "blocked", "meta"):
             for index in range(3):
@@ -74,10 +86,10 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
                 ids.insert(index, target)
                 with self.subTest(ids=ids), patch.object(policy, "authorize", wraps=policy.authorize) as auth:
                     result = await self.call(ids)
-                    result.pop("request_id")
+                    request_id = result.pop("request_id")
                     self.assertEqual(result, {"error": {"code": "DENIED", "message": "Access denied."}})
                     self.assertEqual([call.args[1] for call in auth.call_args_list], ids)
-                    event = self.gateway.audit.list_events()[-1]
+                    event = self.audit_end(request_id)
                     self.assertEqual(event["status"], "DENIED")
                     self.assertIsNone(event["host_id"])
                     self.assertEqual(json.loads(event["arguments"]), {"host_ids": ids})
@@ -105,15 +117,17 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([n["host_id"] for n in deployment["nodes"]], sorted(ids))
         self.assertTrue(all(h.sensitivity == "restricted" and h.tool_groups == ("cluster",)
                             for h, _, _ in self.calls))
-        start, end = self.gateway.audit.list_events()
+        start, end = sorted(self.gateway.audit.list_events(), key=lambda row: row["seq"])
         self.assertIsNone(start["host_id"])
         self.assertIsNone(end["host_id"])
         self.assertEqual(json.loads(start["arguments"]), {"host_ids": ids})
         self.assertEqual(sorted(c["host_id"] for c in json.loads(end["commands"])), sorted(ids * 5))
         evidence, = self.gateway.audit.list_evidence()
         self.assertIsNone(evidence["host_id"])
-        await self.gateway.call("user", "get_cluster_evidence", {"host_id": ids[0]})
-        commands = json.loads(self.gateway.audit.list_events()[-1]["commands"])
+        self.assertEqual(deployment["clients"]["other_address_count"], 1)
+        self.assertNotIn("203.0.113.99", str((result, start, end, evidence)))
+        single = await self.gateway.call("user", "get_cluster_evidence", {"host_id": ids[0]})
+        commands = json.loads(self.audit_end(single["request_id"])["commands"])
         self.assertTrue(commands and all("host_id" not in c for c in commands))
 
     async def test_examples(self):
@@ -126,12 +140,15 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("data", await self.call(args["host_ids"]))
 
     async def test_failures(self):
-        self.failures = {"app-02": ExecResult(None, b"", b"", False, False, "connect"),
+        stderr = b"example-user@example-host /example/identity-file"
+        self.failures = {"app-02": ExecResult(None, b"", stderr, False, False, "connect"),
                          "db": RuntimeError("EXAMPLE"), "extra": TimeoutError(),
                          "app-03": ExecResult(127, b"", b"", False, False, None)}
         result = await self.call(["app-01", *self.failures])
         self.assertTrue(result["partial"])
-        self.assertNotIn("EXAMPLE", str(result))
+        stored = str((result, self.gateway.audit.list_events(), self.gateway.audit.list_evidence()))
+        for marker in ("EXAMPLE", "example-user", "example-host", "/example/identity-file"):
+            self.assertNotIn(marker, stored)
         self.assertEqual([h["status"] for h in result["data"]["hosts"]],
                          ["ok", "unavailable", "failed", "timeout", "failed"])
         self.assertEqual(result["gaps"][0]["field"], "hosts")
@@ -215,7 +232,7 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        end = self.gateway.audit.list_events()[-1]
+        end = max(self.gateway.audit.list_events(), key=lambda row: row["seq"])
         self.assertEqual(end["status"], "CANCELLED")
         self.assertEqual(json.loads(end["commands"])[0]["host_id"], "db")
 
@@ -225,3 +242,96 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error"]["code"], "REDACTION_FAILED")
         self.assertNotIn("EXAMPLE", str(result))
         self.assertEqual(self.gateway.audit.list_evidence(), [])
+
+    async def test_merge_timeout(self):
+        release = threading.Event()
+        started = threading.Event()
+        original = cluster.summarize
+
+        def blocked(*args):
+            started.set()
+            release.wait(3)
+            return original(*args)
+
+        try:
+            with patch("opslens.tools.cluster.MIDDLEWARE_TIMEOUT_S", 0.2), \
+                    patch.object(cluster, "summarize", blocked):
+                result = await self.call(["db"])
+        finally:
+            release.set()
+        self.assertTrue(started.is_set())
+        self.assertEqual(result["error"]["code"], "TIMEOUT")
+        self.assertEqual(self.audit_end(result["request_id"])["status"], "TIMEOUT")
+        self.assertEqual(self.gateway.audit.list_evidence(), [])
+
+    async def test_missing_connections(self):
+        self.overrides["app-02", catalog.render("net.conn")] = ExecResult(
+            0, b'0 0 192.0.2.2:41000 192.0.2.1:6379 users:(("redis",pid=42,fd=4))\n',
+            b"", False, False, None)
+        observed = b"0 0 192.0.2.1:6379 192.0.2.2:41001\npartial"
+        for result in (ExecResult(127, b"", b"", False, False, None),
+                       ExecResult(124, b"", b"", False, True, None),
+                       ExecResult(None, b"", b"", False, False, "connect"),
+                       ExecResult(0, observed, b"", True, False, None)):
+            with self.subTest(result=result):
+                self.overrides["app-01", catalog.render("net.conn")] = result
+                response = await self.call(["app-01", "app-02"])
+                self.assertIn({"code": "UNSUPPORTED", "field": "deployments",
+                               "detail": "Connection data missing on some hosts; client counts unknown."},
+                              response["gaps"])
+                group, = response["data"]["deployments"]
+                self.assertIsNone(group["clients"]["other_address_count"])
+                self.assertIsNone(group["clients"]["local_connection_count"])
+                self.assertNotIn("no_clients_observed", group["flags"])
+                if result.truncated:
+                    self.assertEqual(group["clients"]["in_scope_hosts"], ["app-02"])
+
+    async def test_address_conflict(self):
+        for address in ("169.254.1.1", "127.0.0.1", "172.17.0.1"):
+            for i in (1, 2):
+                output = f"1: eth0 inet 192.0.2.{i}/24\n2: docker0 inet {address}/16\n"
+                self.overrides[f"app-0{i}", catalog.render("host.addresses")] = ExecResult(
+                    0, output.encode(), b"", False, False, None)
+            result = await self.call(["app-01", "app-02"])
+            self.assertEqual(result["partial"], address == "172.17.0.1")
+            self.assertNotIn(address, str(result))
+        self.assertEqual(result["gaps"], [{
+            "code": "UNSUPPORTED", "field": "deployments",
+            "detail": "Addresses claimed by more than one host were ignored; deployments may be split.",
+        }])
+
+    async def test_large_shared_port(self):
+        outputs = {entry: [] for entry in ("proc.list", "proc.comm", "net.listen", "net.conn")}
+        for pid in range(2, 8002):
+            address = f"10.0.{pid // 256}.{pid % 256}"
+            outputs["proc.list"].append(f"{pid} 1 r 0 0 1 1 - redis-server")
+            outputs["proc.comm"].append(f"{pid} redis-server")
+            outputs["net.listen"].append(
+                f'tcp LISTEN 0 1 {address}:6379 *:* users:(("redis",pid={pid},fd=1))')
+            outputs["net.conn"].append(f"0 0 {address}:6379 203.0.113.99:{pid}")
+        for entry, lines in outputs.items():
+            output = "\n".join(lines).encode()
+            self.assertLess(len(output), 1024 ** 2)
+            self.overrides["db", catalog.render(entry)] = ExecResult(0, output, b"", False, False, None)
+
+        loop = asyncio.get_running_loop()
+        main = threading.get_ident()
+        original = cluster.summarize
+        measurements = {}
+
+        def timed(*args, **kwargs):
+            start = time.monotonic()
+            measurements["thread"] = threading.get_ident()
+            loop.call_soon_threadsafe(lambda: measurements.update(delay=time.monotonic() - start))
+            data = original(*args, **kwargs)
+            measurements["elapsed"] = time.monotonic() - start
+            return data
+
+        with patch.object(cluster, "summarize", timed):
+            result = await self.call(["db"])
+        self.assertNotEqual(measurements["thread"], main)
+        self.assertLess(measurements["elapsed"], 2)
+        self.assertLess(measurements["delay"], 0.5)
+        self.assertIn(("TRUNCATED", "deployments"), [(g["code"], g["field"]) for g in result["gaps"]])
+        self.assertLess(result["data"]["software"][0]["instance_count"], 8000)
+        self.assertEqual(result["data"]["deployments"][0]["clients"]["other_address_count"], 1)

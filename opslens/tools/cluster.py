@@ -28,7 +28,7 @@ async def _processes(ctx: ToolContext) -> list[dict]:
 
 
 async def _snapshot(ctx: ToolContext, entry: str, field: str, parse: Callable[[str], tuple[list[dict], int]],
-                    sudo_entry: str | None = None) -> tuple[list[dict], bool]:
+                    sudo_entry: str | None = None) -> tuple[list[dict], bool, bool]:
     selected = sudo_entry if sudo_entry and ctx.host and ctx.host.sudo else entry
     try:
         result = await ctx.run(selected)
@@ -40,7 +40,7 @@ async def _snapshot(ctx: ToolContext, entry: str, field: str, parse: Callable[[s
             raise
         # The envelope has no UNAVAILABLE gap code.
         ctx.gap("UNSUPPORTED", "Host unavailable during supplementary collection.", field)
-        return [], False
+        return [], False, False
 
     try:
         rows, skipped = parse_listing(ctx, selected, result, field, parse)
@@ -48,22 +48,22 @@ async def _snapshot(ctx: ToolContext, entry: str, field: str, parse: Callable[[s
         code = _failure(ctx, selected, result)
         if code != "TRUNCATED":
             ctx.gap(code or "PARSE_FAILED", "Supplementary data unavailable.", field)
-        return [], False
+        return [], False, False
     if skipped:
         ctx.gap("PARSE_FAILED", "Malformed rows skipped.", field)
-    return rows, selected == sudo_entry
+    return rows, selected == sudo_entry, not (skipped or result.truncated)
 
 
 async def _collect(ctx: ToolContext, *, inventory: bool = False) -> cluster.Snapshot:
     rows = await _processes(ctx)
-    listeners, listen_sudo = await _snapshot(
+    listeners, listen_sudo, _ = await _snapshot(
         ctx, "net.listen", "components[].listening_ports", lambda text: (network.parse_ss(text), 0),
         "net.listen_sudo",
     )
-    peers, conn_sudo = await _snapshot(
+    peers, conn_sudo, complete = await _snapshot(
         ctx, "net.conn", "components[].peers", connections.parse_established, "net.conn_sudo"
     )
-    addresses, _ = await _snapshot(
+    addresses, _, _ = await _snapshot(
         ctx, "host.addresses", "secondary_addresses",
         cluster.parse_host_addresses if inventory else cluster.parse_secondary_addresses,
     )
@@ -73,7 +73,7 @@ async def _collect(ctx: ToolContext, *, inventory: bool = False) -> cluster.Snap
         attribution = "partial" if attributed else "none"
         if not inventory:
             ctx.gap("PERMISSION_DENIED", "Full socket ownership unavailable.", "components[].peers")
-    return cluster.Snapshot(rows, listeners, peers, addresses, attribution)
+    return cluster.Snapshot(rows, listeners, peers, addresses, attribution, complete)
 
 
 async def get_cluster_evidence(ctx: ToolContext) -> dict:
@@ -102,6 +102,9 @@ async def summarize_middleware(ctx: ToolContext) -> dict:
     slot = ctx.host_slot
     if slot is None:
         raise ToolError("DENIED")
+    deadline = asyncio.get_running_loop().time() + MIDDLEWARE_TIMEOUT_S
+    # Reserve time for merging completed hosts if other collectors stall.
+    collect_until = deadline - min(2.0, MIDDLEWARE_TIMEOUT_S * 0.4)
     parallel = asyncio.Semaphore(4)
     statuses = dict.fromkeys(ctx.config.hosts, "timeout")
     snapshots = {}
@@ -124,7 +127,7 @@ async def summarize_middleware(ctx: ToolContext) -> dict:
             gaps.update((gap["code"], gap["detail"]) for gap in child.gaps)
 
     try:
-        async with asyncio.timeout(MIDDLEWARE_TIMEOUT_S), asyncio.TaskGroup() as tasks:
+        async with asyncio.timeout_at(collect_until), asyncio.TaskGroup() as tasks:
             for host_id in statuses:
                 tasks.create_task(inspect(host_id))
     except TimeoutError:
@@ -140,14 +143,29 @@ async def summarize_middleware(ctx: ToolContext) -> dict:
     if any(snapshot.attribution != "full" for snapshot in snapshots.values()):
         ctx.gap("PERMISSION_DENIED", "Incomplete socket ownership may inflate deployment counts.",
                 "deployments")
-    data, truncated = cluster.summarize(snapshots, statuses)
+    if any(not snapshot.connections_complete for snapshot in snapshots.values()):
+        ctx.gap("UNSUPPORTED", "Connection data missing on some hosts; client counts unknown.",
+                "deployments")
+
+    def merge() -> tuple[dict, bool, bool, int]:
+        # A timed-out worker must not mutate the audit counters after cancellation.
+        worker = replace(ctx, redactions=0)
+        data, truncated, conflict = cluster.summarize(snapshots, statuses)
+        for deployment in data["deployments"]:
+            for node in deployment["nodes"]:
+                node["units"] = _redact(worker, node["units"])
+        return data, truncated, conflict, worker.redactions
+
+    async with asyncio.timeout_at(deadline):
+        data, truncated, conflict, redactions = await asyncio.to_thread(merge)
+    ctx.redactions += redactions
+    if conflict:
+        ctx.gap("UNSUPPORTED", "Addresses claimed by more than one host were ignored; "
+                "deployments may be split.", "deployments")
     if truncated:
         ctx.gap("TRUNCATED", "Deployment or node details truncated.", "deployments")
     for code, detail in sorted(gaps):
         ctx.gap(code, detail, "deployments")
-    for deployment in data["deployments"]:
-        for node in deployment["nodes"]:
-            node["units"] = _redact(ctx, node["units"])
     return data
 
 

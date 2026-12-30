@@ -1,0 +1,24 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-011
+title: 契约 0.7.0：M5 第一批（块设备清单、路径所在文件系统、跨主机中间件汇总）
+owner: claude
+type: docs
+risk: low
+depends_on: [INF-002]
+contracts: [contracts/catalog.md, contracts/python-api.md, contracts/tools.json]
+context_files: [docs/spec/13-milestones.md]
+description: |
+  用户 2026-12-30 批准 M5 第一批：不新增 sudo 命令、不涉及凭据。新增工具 list_block_devices、summarize_middleware；
+  get_disk_usage 增加可选参数 path。新增两条普通权限命令（lsblk、df 指定路径）。
+acceptance:
+  - contracts/validate.py 通过；09 有 0.7.0 记录；13 有 M5 条目
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+network: false

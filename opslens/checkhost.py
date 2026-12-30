@@ -106,7 +106,8 @@ def _denied(result: ExecResult) -> bool:
 
 def _sudo_access(name: str, tool: str, program: str, result: ExecResult) -> Check:
     if _denied(result):
-        return Check(name, "WARN", f"Sudo denied, {tool} will use reduced access")
+        reason = "Sudo denied or Docker not installed" if program == "docker" else "Sudo denied"
+        return Check(name, "WARN", f"{reason}, {tool} will use reduced access")
     if (program == "passwd" and result.exit_code not in (None, 0, 127)
             and not (result.failure or result.timed_out or result.truncated)):
         return Check(name, "PASS", "passwd -S -a not supported on this host")
@@ -153,8 +154,10 @@ def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
         header, _, commands = rule.partition(b":")
         if not re.fullmatch(rb"\(root\)\s+NOPASSWD", header) or not commands[:1].isspace():
             return unsafe
+        # Split first so an escaped comma leaves an unmatched backslash and fails the lookup.
         for command in commands.split(b","):
-            if b" ".join(command.split()) not in _ALLOWED:
+            normalized = b" ".join(command.split())
+            if re.sub(rb"\\(.)", rb"\1", normalized) not in _ALLOWED:
                 return unsafe
     return Check("sudo-rules", "PASS", "Only approved sudo commands")
 

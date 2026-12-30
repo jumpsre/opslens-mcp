@@ -1,0 +1,75 @@
+# ccx task card. Schema: task-card.schema.json
+id: QA-003
+title: M3 回环 sshd 端到端测试
+owner: codex
+type: test
+skills:
+- backend-testing
+risk: low
+depends_on:
+- BE-045
+- BE-046
+- BE-047
+- BE-048
+- BE-049
+contracts:
+- contracts/validate.py
+- contracts/tools.json
+- contracts/errors.md
+- contracts/catalog.md
+context_files:
+- docs/spec/15-testing.md
+- docs/spec/12-security.md
+description: |
+  在 tests/e2e/test_loopback_m3.py 编写 M3 的端到端测试：真实 ssh_transport + 临时回环 sshd（复用 tests/sshd_fixture.py，写法参照
+  tests/e2e/test_loopback_m2.py）+ 真实 Gateway，目标机是开发机本身、以当前用户登录。只连接 127.0.0.1 上自己启动的 sshd。
+
+  准备：在 fixture 临时目录下建 logs/，写入一个合成的 nginx combined 访问日志（数千行，时间跨度若干分钟，含 2xx/4xx/5xx、带查询串的目标，
+  其中一个查询串含合成口令——值含 EXAMPLE 字样并在运行时拼接）和一个非访问日志格式的文本文件。主机配置 log_paths 为该目录，sudo=true，tool_groups 全开，
+  配置文件权限 0600。另配一台同地址的 restricted 主机与一台 metadata_only 主机。
+
+  开发机上 sudo 是否免密未知、是否 apt 系未知，因此下列用例对环境相关的分支都接受契约允许的几种结果，但每个结果都必须通过
+  contracts/validate.py 的 check_result，且 partial 与 gaps 一致：
+  1. get_accounts：成功；accounts 中包含当前用户；password_status_available 为 False 时必须有对应缺口且全部口令字段为 None。
+     审计中不得出现以非 sudo 方式执行的 acct.lslogins_sudo。
+  2. get_sudo_rules：成功，或 PERMISSION_DENIED 且 details.reason 为 sudo_rule，或 UNSUPPORTED。
+  3. get_sshd_config：成功（source 为 effective 或 file；为 file 时有缺口），或 PERMISSION_DENIED。settings 的键全部是契约列出的键。
+  4. get_firewall_status：成功，services 恰为五项。
+  5. list_privileged_files：成功；setid 中每项 mode 为 4 位且 setuid 或 setgid 至少一个为真；应包含至少一个 common=true 的条目（如 su 或 passwd）。
+  6. get_pending_updates：成功，或 UNSUPPORTED 且 details.reason 为 package_manager_unsupported。
+  7. get_cluster_evidence：成功；components 中每个 name 都在 parsers.cluster.KNOWN_SOFTWARE 中。
+  8. summarize_access_log：对合成访问日志成功，parsed_lines、status_classes、top_paths 与构造的数据一致（精确断言计数）；结果的 JSON 文本中不含合成口令、
+     不含 "?"（查询串已去掉）；对非访问日志文件 → UNSUPPORTED/log_format_unsupported；对 /etc/passwd → DENIED 且审计中零远程命令。
+  9. 敏感级别：restricted 主机 summarize_access_log → DENIED；metadata_only 主机 get_accounts → DENIED，而 get_firewall_status 成功。
+  10. 审计：每次调用有 START 与 END；commands 中的条目都在 catalog.md 的命令表内；带 sudo 标志的条目只可能是七条已批准的 sudo 条目。
+  11. `opslens evidence show <某次成功调用的 evidence_id>` 经 CLI（进程内调用 main，写法参照现有 e2e 对 check-host 的调用）返回 0 且输出含 "digest: OK"；
+      `evidence export --out <临时文件>` 生成的文件权限为 0600 且可被 json.loads 解析。
+  没有 sshd 且 OPSLENS_REQUIRE_SSHD=1 时必须失败而不是跳过。不得把开发机的采集结果写入仓库。
+  如实现与契约不符导致测试无法通过，不要修改 opslens/ 下的代码（不在范围内），在最终消息中报告。
+acceptance:
+- 11 组用例在真实 SSH 上通过
+- 访问日志统计与构造数据精确一致，且结果不含合成口令与查询串
+- 审计中 sudo 条目仅限已批准的七条，且没有非 sudo 的 lslogins
+- OPSLENS_REQUIRE_SSHD=1 且缺少 sshd 时失败而非跳过
+scope:
+  allow:
+  - tests/e2e/test_loopback_m3.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: e2e
+    run: OPSLENS_REQUIRE_SSHD=1 python3 -m unittest discover -s tests/e2e -p "test_*.py" -v
+    timeout_sec: 900
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

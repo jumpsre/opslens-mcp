@@ -1,0 +1,40 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-010
+title: sudoers 模板与接入手册更新到 M2
+owner: claude
+type: docs
+risk: medium
+depends_on: []
+contracts:
+- contracts/catalog.md
+context_files:
+- docs/spec/12-security.md
+description: |
+  - deploy/sudoers.d/opslens-ro：更新为 contracts/catalog.md "sudoers 模板内容"的四条规则（含分组注释）。
+  - tests/test_deploy.py：批准集合改为按命令区分路径集合（ss / find / docker），与 catalog.md 三张命令表中的 sudo 条目一一对应；visudo 语法检查保留。
+  - docs/onboarding.md：新增三条规则各自的用途与"可单独删除"的说明；读日志所需的组（systemd-journal、adm）；配置中的 read_paths 与 log_paths
+    怎么写、哪些文件即使放行也读不到（拒绝清单）、放行目录的建议；check-host 新增的检查项；known_hosts 修改后最多 60 秒生效的说明。
+acceptance:
+- 模板与 catalog.md 的 sudo 条目一致并通过 visudo 语法检查
+- 接入手册覆盖新增规则、日志组、路径放行三部分
+scope:
+  allow:
+  - deploy/**
+  - docs/onboarding.md
+  - tests/test_deploy.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: deploy
+    run: python3 -m unittest discover -s tests -p "test_deploy*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

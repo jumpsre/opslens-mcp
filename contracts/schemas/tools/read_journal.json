@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "unit",
+    "since_minutes",
+    "priority",
+    "scanned_lines",
+    "matched_lines",
+    "lines",
+    "truncated"
+  ],
+  "properties": {
+    "source": {
+      "enum": [
+        "unit",
+        "kernel"
+      ]
+    },
+    "unit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "since_minutes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "priority": {
+      "enum": [
+        "err",
+        "warning",
+        "info",
+        "debug"
+      ]
+    },
+    "scanned_lines": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "matched_lines": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lines": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "maxLength": 2000
+      }
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  }
+}

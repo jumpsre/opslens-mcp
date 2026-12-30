@@ -1,0 +1,60 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-003
+title: 审计与证据存储
+owner: codex
+type: database
+skills:
+- database-design
+- backend-testing
+risk: low
+depends_on:
+- INF-001
+contracts:
+- contracts/python-api.md
+- contracts/errors.md
+context_files:
+- docs/spec/11-data-persistence.md
+description: |
+  实现 opslens/audit.py：docs/spec/11-data-persistence.md 定义的 audit_event、evidence、schema_meta 三张表。
+
+  提供类 AuditStore(path, clock=time.time)：
+  - 打开时建表（WAL 模式；文件权限 0600；":memory:" 供测试）；schema_meta.version 高于代码所知版本时抛异常拒绝启动。
+  - start(request_id, subject, tool, host_id, arguments, config_digest)：写 START 行。
+  - finish(request_id, status, commands, duration_ms, bytes_out, redactions, ...)：写 END 行。
+  - put_evidence(evidence_id, request_id, host_id, tool, observed_at, payload: dict, retention_days)：
+    payload 以键排序的 JSON 存储并计算 sha256。
+  - list_events(since=None, host_id=None, limit=...)：供 `opslens audit` 使用。
+  - purge(now)：删除过期证据和超过保留期的审计行。
+  - close()。
+  所有方法是同步的普通方法（网关用 asyncio.to_thread 调用），内部用一把锁串行化同一连接上的写入，
+  连接以 check_same_thread=False 打开。写入失败抛 sqlite3.Error，不吞异常。
+  audit_event 只追加：不提供 UPDATE/DELETE 接口（purge 除外）。
+acceptance:
+- 表结构与 docs/spec/11 的字段一致（测试用 PRAGMA table_info 断言列名）
+- 一次 start + finish 产生恰好两行，phase 分别为 START、END，request_id 相同
+- 数据库路径不可写时 start() 抛 sqlite3.Error
+- purge 在注入时钟下只删除过期行；evidence.sha256 等于 payload 文本的摘要
+- 从多个线程并发写入 200 次无异常且行数正确
+scope:
+  allow:
+  - opslens/audit.py
+  - tests/test_audit.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: audit
+    run: python3 -m unittest discover -s tests -p "test_audit*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

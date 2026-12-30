@@ -1,0 +1,22 @@
+Id=example.service
+Requires=system.slice example.mount
+After=network.target system.slice
+Description=Example application server
+LoadState=loaded
+ActiveState=active
+SubState=running
+FragmentPath=/usr/lib/systemd/system/example.service
+UnitFileState=enabled
+ActiveEnterTimestamp=Sat 2026-12-19 09:00:00 UTC
+Restart=on-failure
+MainPID=2314
+ExecStart={ path=/opt/example/bin/worker ; argv[]=/opt/example/bin/worker --name example.internal ; ignore_errors=no ; start_time=[Sat 2026-12-19 09:00:00 UTC] ; stop_time=[n/a] ; pid=2314 ; code=(null) ; status=0/0 }
+Environment=MODE=example "EXAMPLE_SECRET=S3cr3t-EXAMPLE with spaces" LABEL="example server"
+EnvironmentFiles=-/etc/example.env (ignore_errors=yes)
+LimitNOFILE=1024
+WorkingDirectory=/opt/example
+User=example
+Group=example
+MemoryCurrent=[not set]
+NRestarts=0
+TasksCurrent=[not set]

@@ -1,0 +1,2 @@
+Sun 2023-01-01 02:01:34 UTC 1h 12min left Sun 2023-01-01 00:45:09 UTC 4min ago dnf-makecache.timer dnf-makecache.service
+n/a n/a n/a n/a fstrim.timer fstrim.service

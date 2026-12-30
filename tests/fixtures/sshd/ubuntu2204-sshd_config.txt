@@ -1,0 +1,8 @@
+Include /etc/ssh/sshd_config.d/*.conf
+KbdInteractiveAuthentication no
+PermitRootLogin = "no" # global
+permitrootlogin yes
+Banner "/etc/example #1"
+Subsystem sftp /usr/lib/openssh/sftp-server
+Match Group sudo
+    PasswordAuthentication no

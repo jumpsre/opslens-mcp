@@ -1,0 +1,86 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-029
+title: 工具：get_process_detail、get_kernel_params、get_io_stats
+owner: codex
+type: api
+skills:
+- api-implementation
+- backend-testing
+risk: low
+depends_on:
+- BE-020
+- BE-023
+- BE-025
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/schemas/tools/get_process_detail.json
+- contracts/schemas/tools/get_kernel_params.json
+- contracts/schemas/tools/get_io_stats.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/procdetail.py、kernel.py、iostats.py 中的三个工具。
+
+  处理器约定见 opslens/tools/__init__.py（ToolContext、ToolError、HANDLERS 自动发现）与现有的 opslens/tools/processes.py、
+  services.py、network.py——先读它们，复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助，不要另起一套。
+  每个工具的命令、退路和各种失败的处理见 contracts/catalog.md 的 M2 命令表"说明"列；敏感级别行为见 docs/spec/09-api-contracts.md
+  的"敏感级别对 M2 工具的影响"（用 ctx.withheld 判断）；错误原因见 contracts/errors.md 的"原因"表（ToolError(code, reason)，
+  reason 用 BE-023 在网关中定义的内部键）。
+  测试：用注入的假 Transport（按 argv 返回 tests/fixtures 样例）；对每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  含合成密钥的样例在返回值、证据库、审计三处都不出现原值。
+
+  get_process_detail：proc.detail 无输出（进程不存在）→ UNSUPPORTED/process_not_found。proc.detail_comm 取程序名（失败时取 cmdline 第一个词的 basename，
+    可复用 parsers.processes.attach_comm 的逻辑）。proc.status、proc.limits 失败时相应字段为 None 并记缺口（进程可能在两条命令之间退出）。
+    proc.fds：Permission denied → open_fds 为 None 并记 PERMISSION_DENIED（field 为 open_fds，detail 同契约示例）。
+    cmdline 经 redact_cmdline 并截断到 4096；restricted 主机为 None 并记 WITHHELD_BY_POLICY。
+  get_kernel_params：kern.sysctl 退出码非零但有输出是正常情况（个别键不存在），不记缺口；完全无输出才是失败。kern.thp、kern.file_nr 失败时字段为 None 并记缺口。
+    值经 redact_text（kernel.core_pattern 可能是任意字符串）并截断到 300。
+  get_io_stats：io.diskstats 两次，间隔约 1 秒（等待函数与时钟可注入，参照 opslens/tools/resources.py 的 get_resource_usage）；
+    第二次失败 → 返回错误（没有速率可算）。设备按名称排序。
+acceptance:
+- 三个工具的成功结果通过 check_result
+- 进程不存在返回 UNSUPPORTED/process_not_found；他人进程的 open_fds 为 None 且有缺口
+- restricted 主机的 cmdline 为 None；含合成密钥的命令行被遮盖
+- sysctl 部分键缺失不算缺口
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/procdetail.py
+  - opslens/tools/kernel.py
+  - opslens/tools/iostats.py
+  - tests/test_tools_procdetail.py
+  - tests/test_tools_kernel.py
+  - tests/test_tools_iostats.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-procdetail
+    run: python3 -m unittest discover -s tests -p "test_tools_procdetail*.py" -v
+    timeout_sec: 300
+  - name: tools-kernel
+    run: python3 -m unittest discover -s tests -p "test_tools_kernel*.py" -v
+    timeout_sec: 300
+  - name: tools-iostats
+    run: python3 -m unittest discover -s tests -p "test_tools_iostats*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

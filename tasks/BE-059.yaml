@@ -1,0 +1,61 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-059
+title: 网关：调用方、来源、认证入口与可见工具（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: high
+approved_by: jumpsre
+depends_on: [BE-056, BE-057, BE-058]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  按 contracts/python-api.md 的 opslens.gateway（0.5.0）一节实现：
+  - Gateway.call 增加仅限关键字的 principal、source（默认 None；为 None 时行为与现在完全相同，既有测试不得改动）。
+    principal 不为 None：必须是配置中的调用方，否则 DENIED；授权走 policy.authorize(..., principal=)；
+    下游看到的主机配置应是"生效"的版本——建议在网关里用 dataclasses.replace 把 sensitivity 换成 effective_sensitivity、
+    tool_groups 换成与调用方上限的交集，这样各工具、路径策略、withhold_fields 无需逐个修改。
+    限速键为调用方名称，上限取其 calls_per_minute（未设用全局值）。审计 START 记录 source。
+  - list_hosts：principal 不为 None 时只返回范围内主机，sensitivity 与 tool_groups 为生效值。
+  - Gateway.authenticate(token, source) -> AuthResult：调用 Authenticator，失败时写 AuditStore.record_auth_failure；审计写入异常不改变认证结果。
+  - Gateway.visible_tools(principal)：见契约。
+  - 无权访问的主机与不存在的主机必须返回逐字节相同的错误结构（request_id 除外），且都不执行任何传输层调用。
+  sudo 拒绝缓存等既有行为不变。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - 两个调用方交叉访问的越权测试集：范围外主机 DENIED 且零传输调用，与不存在主机的应答除 request_id 外相同
+  - 工具组上限与敏感级别下限生效（如 min_sensitivity=restricted 的调用方在 standard 主机上读配置只得到元数据）
+  - list_hosts 过滤与生效值；按调用方限速互不影响；审计行含 source 与调用方名称
+  - authenticate 的失败写入 auth_event；visible_tools 与 tool_groups 上限一致
+  - principal=None 的既有测试全部不改动通过
+scope:
+  allow:
+    - opslens/gateway.py
+    - opslens/tools/__init__.py
+    - opslens/tools/inventory.py
+    - tests/test_gateway.py
+    - tests/test_gateway_principals.py
+    - tests/test_tools_inventory.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway*.py"
+      timeout_sec: 300
+    - name: inventory
+      run: python3 -m unittest discover -s tests -p "test_tools_inventory.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

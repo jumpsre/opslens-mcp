@@ -1,0 +1,48 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-019
+title: 解析异常统一为包级 ParseError
+owner: codex
+type: backend
+skills:
+- backend-development
+risk: low
+depends_on: []
+contracts:
+- contracts/python-api.md
+context_files: []
+description: |
+  按 contracts/python-api.md "0.3.0 新增"的 `opslens.parsers` 一节：在 opslens/parsers/__init__.py 定义唯一的 ParseError(ValueError)，
+  opslens/parsers/host.py 与 opslens/parsers/processes.py 中的同名类改为从包导入的别名（`from . import ParseError`），
+  使 `opslens.parsers.host.ParseError is opslens.parsers.ParseError is opslens.parsers.processes.ParseError`。
+  services.py 的 UnitNotFound 继续继承它。不改任何解析行为。注意避免循环导入（__init__ 中先定义异常再不导入子模块）。
+acceptance:
+- 三个名字指向同一个类（测试断言 is）
+- 现有全部解析器测试与工具测试仍通过
+scope:
+  allow:
+  - opslens/parsers/__init__.py
+  - opslens/parsers/host.py
+  - opslens/parsers/processes.py
+  - tests/test_parsers_common.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers
+    run: python3 -m unittest discover -s tests -p "test_parsers*.py" -v
+    timeout_sec: 300
+  - name: tools
+    run: python3 -m unittest discover -s tests -p "test_tools_*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

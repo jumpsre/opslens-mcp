@@ -1,0 +1,67 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-048
+title: CLI：evidence 子命令；check-host 适配七条 sudo 命令
+owner: codex
+type: security
+skills:
+- security-check
+- backend-development
+- backend-testing
+risk: medium
+depends_on:
+- BE-040
+- BE-041
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+context_files:
+- docs/spec/12-security.md
+- docs/onboarding.md
+description: |
+  1. opslens/cli.py：新增 `opslens evidence show EVIDENCE_ID [--json]` 与
+     `opslens evidence export --out FILE [--since ISO8601] [--host HOST_ID] [--ids ID,ID…]`，行为与退出码见 contracts/python-api.md 的 opslens.cli 表。
+     - 以只读方式打开审计库（与现有 audit 子命令相同的做法），用 AuditStore 的 get_evidence / list_evidence 或等价的只读查询。
+     - show：打印证据的元数据与 payload，并重新计算 payload 的 sha256 与存储值比对，输出 "digest: OK" 或 "digest: MISMATCH"（不一致时退出码 1）。
+     - export：写出一个 JSON 数组文件，以 0600 创建（os.open 加 O_CREAT|O_EXCL，文件已存在则报错退出 2，不覆盖）；没有匹配的证据时不创建文件并退出 1。
+     - EVIDENCE_ID 须匹配 ^E-[0-9a-f]{12}$，否则退出 2。
+  2. opslens/checkhost.py：
+     - 批准的 sudo 命令集合仍由 catalog 的 sudo 条目生成；路径集合增加 lslogins 与 cvtsudoers（/bin、/usr/bin）、sshd（/sbin、/usr/sbin），
+       见 contracts/catalog.md "sudoers 模板内容"的规则。
+     - `sudo -l` 的输出是别名展开后的命令（模板现在用 Cmnd_Alias），现有解析按命令比对，应当无需改动；用新模板对应的 `sudo -l` 样例补充测试
+       （一条规则行含七组命令、以逗号分隔并可能折行）。
+     - 新增三项可用性检查：sudo-logins（acct.lslogins_sudo → get_accounts）、sudo-sudoers（sudo.rules_sudo → get_sudo_rules）、
+       sudo-sshd（ssh.effective_sudo → get_sshd_config）。程序不存在（127）为 PASS 并注明未安装。sudo=false 时跳过这些检查，但 sudo-rules 始终检查。
+acceptance:
+- evidence show：存在、不存在、摘要不一致三种情形及退出码
+- evidence export：过滤条件、0600、拒绝覆盖、无匹配不创建文件
+- 七条 sudo 命令全部在批准集合内；集合外命令判 FAIL；别名形式模板对应的 sudo -l 输出判 PASS
+- 三项新可用性检查的可用、被拒、未安装情形
+- 既有 CLI 与 check-host 测试通过
+scope:
+  allow:
+  - opslens/cli.py
+  - opslens/checkhost.py
+  - tests/test_cli.py
+  - tests/test_checkhost.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: cli
+    run: python3 -m unittest discover -s tests -p "test_cli*.py" -v
+    timeout_sec: 300
+  - name: checkhost
+    run: python3 -m unittest discover -s tests -p "test_checkhost*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

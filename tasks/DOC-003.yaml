@@ -1,0 +1,44 @@
+# ccx task card. Schema: task-card.schema.json
+id: DOC-003
+title: README 与客户端接入文档更新到 M3
+owner: claude
+type: docs
+risk: low
+depends_on:
+- FE-020
+- FE-021
+- FE-022
+- QA-003
+contracts:
+- contracts/tools.json
+context_files:
+- docs/spec/01-overview.md
+description: |
+  README.md：状态、场景表（五个场景）、工具表（27 个）、只读保证中的 sudo 规则数量、Skills 列表、当前限制（防火墙规则与 RHEL 系补丁未纳入等）。
+  docs/client-setup.md：tool_groups 增加 security 与 cluster；安全检查与架构评估的示例提问；evidence 子命令的用法；常见问题补充 M3 工具的几种返回。
+  CHANGELOG.md：0.2.0 一节增加 M3。tests/test_docs.py 中如有写死的数量或子命令列表一并更新。
+acceptance:
+- README 工具表与 tools.json 的 frozen 工具一致
+- 文档相对链接全部有效，引用的 CLI 子命令存在
+scope:
+  allow:
+  - README.md
+  - CHANGELOG.md
+  - docs/client-setup.md
+  - tests/test_docs.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: docs
+    run: python3 -m unittest discover -s tests -p "test_docs*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

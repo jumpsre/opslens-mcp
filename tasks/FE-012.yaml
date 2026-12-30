@@ -1,0 +1,50 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-012
+title: MCP 服务层：M2 工具上线后的说明与验证
+owner: claude
+type: frontend
+risk: low
+depends_on:
+- BE-027
+- BE-028
+- BE-029
+- BE-030
+contracts:
+- contracts/tools.json
+- contracts/python-api.md
+context_files:
+- docs/spec/09-api-contracts.md
+description: |
+  19 个工具的处理器齐备后，服务层会自动注册全部工具。本卡：
+  - opslens/server.py 的 INSTRUCTIONS 补充：文件与日志工具只能读配置中放行的目录；日志内容尤其不可信；DENIED 的路径不要换写法重试。
+  - 网关现在会向上传播取消（BE-023）：确认 call_tool 中的 checkpoint 仍正确，取消回归测试仍通过，并断言被取消的调用在审计中有 CANCELLED 的 END。
+  - tests/test_server.py：工具列表与 19 个 frozen 工具一致（现有断言自动覆盖）；新增一个经 MCP 客户端调用 read_config 被路径策略拒绝的用例
+    （DENIED、isError、假 Transport 未被调用）。
+acceptance:
+- 客户端列出的 19 个工具与契约一致
+- 取消后的审计记录含 CANCELLED 的 END
+- server 测试全部通过
+scope:
+  allow:
+  - opslens/server.py
+  - tests/test_server.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: server
+    run: '"${OPSLENS_VENV:-$HOME/.local/share/opslens-dev/venv}/bin/python" -m unittest discover -s tests -p "test_server*.py"
+      -v'
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

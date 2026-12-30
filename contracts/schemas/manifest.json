@@ -1,0 +1,26 @@
+{
+  "title": "Tool manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "tools"],
+  "properties": {
+    "contract_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "group", "milestone", "status", "description"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,47}$"},
+          "group": {"enum": ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime", "cluster", "security"]},
+          "milestone": {"enum": ["M1", "M2", "M3"]},
+          "status": {"enum": ["frozen", "planned"]},
+          "description": {"type": "string", "minLength": 10, "maxLength": 600},
+          "input_schema": {"type": "object"},
+          "commands": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,86 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-028
+title: 工具：read_journal、get_scheduled_tasks
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-020
+- BE-021
+- BE-023
+- BE-024
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/schemas/tools/read_journal.json
+- contracts/schemas/tools/get_scheduled_tasks.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/journal.py 的 read_journal 与 opslens/tools/schedule.py 的 get_scheduled_tasks。
+
+  处理器约定见 opslens/tools/__init__.py（ToolContext、ToolError、HANDLERS 自动发现）与现有的 opslens/tools/processes.py、
+  services.py、network.py——先读它们，复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助，不要另起一套。
+  每个工具的命令、退路和各种失败的处理见 contracts/catalog.md 的 M2 命令表"说明"列；敏感级别行为见 docs/spec/09-api-contracts.md
+  的"敏感级别对 M2 工具的影响"（用 ctx.withheld 判断）；错误原因见 contracts/errors.md 的"原因"表（ToolError(code, reason)，
+  reason 用 BE-023 在网关中定义的内部键）。
+  测试：用注入的假 Transport（按 argv 返回 tests/fixtures 样例）；对每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  含合成密钥的样例在返回值、证据库、审计三处都不出现原值。
+
+  read_journal：source 默认 unit；source=unit 而未给 unit，或 source=kernel 却给了 unit → ToolError("INVALID_ARGUMENT")（处理器内校验，不执行命令）。
+    按 source 选择 log.journal_unit 或 log.journal_kernel，参数 priority（默认 info）、minutes（since_minutes 默认 60）。
+    stderr 含 "insufficient permissions" 或 "not seeing messages from other users" → PERMISSION_DENIED/journal_group（即使 stdout 有部分内容也按拒绝处理，
+    因为内容不完整且会误导）。journalctl 退出码 1 且无输出表示窗口内没有日志：返回空列表，不是错误。
+    输出 decode 后按行 redact_text，再 select_lines(contains, max_lines 默认 200)。truncated 为"扫描到 5000 行上限"或"匹配行多于返回行"。
+    返回的 data 回显 source、unit（kernel 时为 None）、since_minutes、priority。
+  get_scheduled_tasks：
+    - cron.system：存在则 crontab={path: "/etc/crontab", content}，不存在（退出码 1）为 None。
+    - cron.files → parse_cron_files；对 cron_d 中前 50 个文件逐个 cron.read（超出记 TRUNCATED）。个别文件读不到时该项 content 为 None 并记缺口。
+    - cron.users_sudo：主机 sudo=false 或被拒 → user_crontabs 为 None 并记 PERMISSION_DENIED（field 为 user_crontabs）；成功 → parse_user_crontabs。
+    - timer.units 与 timer.list → merge_timers；失败记缺口，timers 为空列表。
+    - 所有 content 经 redact_text；restricted 主机不执行 cron.system 与 cron.read 的读取（content 一律 None，记一次 WITHHELD_BY_POLICY），其余照常。
+acceptance:
+- read_journal：unit 与 kernel 两种来源、无日志（空结果）、权限不足（PERMISSION_DENIED 且 details.reason 为 journal_group）、参数组合非法
+- get_scheduled_tasks：完整结果、无 sudo（user_crontabs 为 None 且有缺口）、restricted（不读取任何 cron 内容，测试断言 argv）、cron.d 超过 50 个
+- 两个工具的成功结果通过 check_result；密钥不出现在返回值、证据、审计中
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/journal.py
+  - opslens/tools/schedule.py
+  - tests/test_tools_journal.py
+  - tests/test_tools_schedule.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-journal
+    run: python3 -m unittest discover -s tests -p "test_tools_journal*.py" -v
+    timeout_sec: 300
+  - name: tools-schedule
+    run: python3 -m unittest discover -s tests -p "test_tools_schedule*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

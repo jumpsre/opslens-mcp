@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sample_interval_s",
+    "devices"
+  ],
+  "properties": {
+    "sample_interval_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "devices": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device",
+          "reads_per_s",
+          "writes_per_s",
+          "read_kib_per_s",
+          "write_kib_per_s",
+          "await_ms",
+          "util_pct"
+        ],
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "reads_per_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "writes_per_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "read_kib_per_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "write_kib_per_s": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "await_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "util_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100
+          }
+        }
+      }
+    }
+  }
+}

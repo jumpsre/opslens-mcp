@@ -1,0 +1,30 @@
+# ccx task card. Schema: task-card.schema.json
+id: INF-002
+title: 版本号定稿为 0.2.0rc1
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-062, FE-032]
+contracts: []
+context_files: [docs/reports/release-0.2.0.md]
+description: |
+  用户 2026-12-30 决定以 0.2.0rc1 发布候选版。修改 pyproject.toml、opslens/__init__.py 的版本号与 CHANGELOG 标题。
+acceptance:
+  - 版本号三处一致；全量测试通过
+scope:
+  allow:
+    - pyproject.toml
+    - opslens/__init__.py
+    - CHANGELOG.md
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens
+      timeout_sec: 120
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 120
+network: false

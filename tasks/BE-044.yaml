@@ -1,0 +1,82 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-044
+title: 解析器：集群取证与访问日志统计
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: medium
+depends_on: []
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+- contracts/schemas/tools/get_cluster_evidence.json
+- contracts/schemas/tools/summarize_access_log.json
+context_files: []
+description: |
+  实现 opslens/parsers/cluster.py 与 opslens/parsers/accesslog.py。两者都是纯计算，输入是已有解析器的结果或文本。
+
+  通用要求（与已有解析器一致，先读 opslens/parsers/ 下现有模块）：
+  - 纯函数，输入命令 stdout 文本，输出普通 dict/list，字段名与对应 contracts/schemas/tools/*.json 一致。不做 I/O。
+  - 只抛包级 opslens.parsers.ParseError（或其子类）；对空串、截断行、多余列等畸形输入不得抛其他异常。
+  - 列表类解析对个别畸形行"跳过并计数"，返回 (结果, 跳过行数)；一行都解析不出且输入非空时才抛 ParseError。不要按固定列宽切片。
+  - 判定规则逐条按 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则" 实现；规则中的集合与表格（高权限组、sshd 键、常见 set-uid 程序、已知软件表、命令行线索）作为模块常量，
+    内容与契约逐项一致，测试对常量做断言以防漂移。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 rocky8（或 rhel9）与 ubuntu2204 两种真实格式差异；
+    主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）。不得包含真实口令哈希或真实密钥（/etc/passwd 样例第二列为 x）。
+  - 测试用 contracts/validate.py 的 validate 对解析结果做模式校验。
+
+  cluster.py（输入来自现有解析器：parsers.processes 的进程行（含 pid、comm、cmdline、unit）、parsers.network.parse_ss 的监听、
+  parsers.connections.parse_established 的连接；先读这些模块了解字段）：
+  - KNOWN_SOFTWARE：契约中的已知软件表（name、category、匹配规则），逐行一致。
+  - match_components(processes) → {name: {category, pids, units}}：按契约的匹配规则（comm 精确匹配；Java 等按命令行子串）。
+  - build_components(processes, listeners, connections, *, cmdline_redactor, include_hints) → 契约中的 components 列表：
+    listening_ports、peers（出入站、回环不计、same_service、每组件最多 50 条按 count 降序）、hints（固定句式，基于 cmdline_redactor 处理后的命令行；
+    include_hints 为假时为空列表）。cmdline_redactor 是调用方传入的函数（工具层传 ctx.redact_cmdline）。
+  - parse_secondary_addresses(text)：`ip -o addr show` 文本 → 契约中的 secondary_addresses（带 secondary 标志的地址，以及主网卡上同一地址族第二个及以后的
+    全局地址；排除规则见契约）。不要修改 opslens/parsers/host.py。
+  accesslog.py：
+  - summarize(text, top) → 契约中除 path、resolved_path、size_bytes、truncated 之外的全部字段，或抛 FormatUnsupported(ParseError)（可解析行不足一半）。
+    逐条按契约的"访问日志统计"规则：common/combined 判定、目标去查询串、方法归并、时间解析与窗口、每分钟均值与峰值、状态分类、
+    top_paths 的 errors_5xx、top_clients、请求耗时分位（最近秩法即可，测试中固定）。
+    路径的脱敏由调用方传入的 redactor 函数完成（summarize(text, top, redactor=lambda s: s)）。
+  - 性能：1 MiB 文本应在合理时间内完成；用预编译正则一次匹配一行，不要用会回溯的贪婪嵌套模式。测试包含 1 MiB 输入但不要对耗时设紧的墙上时间断言
+    （上限放宽到 10 秒，仅拦截灾难性回溯）。
+  - 样例：nginx combined、nginx 带 $request_time 的自定义格式、Apache common、含畸形行（请求行为 "-" 或二进制垃圾的扫描流量）、IPv6 客户端。
+acceptance:
+- 已知软件表与契约逐行一致（测试断言）；各类软件的匹配有测试，Java 类按命令行匹配
+- 组件的 listening_ports、peers、same_service、回环排除、每组件 50 条上限正确
+- include_hints 为假时 hints 为空；线索基于脱敏后的命令行（含合成口令的命令行不泄漏）
+- secondary_addresses：secondary 标志、主网卡第二地址、排除虚拟网卡
+- 访问日志：三种格式、畸形行计入 unparsed、不足一半报 FormatUnsupported、窗口与速率、分位数、查询串被去掉；结果通过契约模式
+scope:
+  allow:
+  - opslens/parsers/cluster.py
+  - opslens/parsers/accesslog.py
+  - tests/test_parsers_cluster.py
+  - tests/test_parsers_accesslog.py
+  - tests/fixtures/cluster/**
+  - tests/fixtures/accesslog/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-cluster
+    run: python3 -m unittest discover -s tests -p "test_parsers_cluster*.py" -v
+    timeout_sec: 300
+  - name: parsers-accesslog
+    run: python3 -m unittest discover -s tests -p "test_parsers_accesslog*.py" -v
+    timeout_sec: 600
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

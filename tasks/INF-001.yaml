@@ -1,0 +1,61 @@
+# ccx task card. Schema: task-card.schema.json
+id: INF-001
+title: 清理 v0.1 代码并建立 v0.2 包骨架
+owner: claude
+type: infra
+risk: low
+depends_on: []
+contracts:
+- contracts/python-api.md
+context_files:
+- docs/spec/06-architecture.md
+- docs/spec/05-tech-stack.md
+description: |
+  v0.1 的采集器模式已被取代（决策见 docs/spec/01-overview.md）。删除被取代的代码，建立 v0.2 骨架，
+  让后续任务卡在干净的基线上并行。v0.1 代码保留在 git 历史（提交 ff29578）中，M4 的 ForceCommand 模式可从中恢复。
+
+  1. 删除：opslens/collector.py、gateway.py、server.py、cli.py、report.py；tests/test_ops.py、test_ssh.py、test_tls.py；
+     examples/collector.json、demo.json、gateway.json；deploy/opslens.service、deploy/sshd.match。
+  2. opslens/__init__.py 定义 __version__ = "0.2.0.dev0"；新建空的 opslens/parsers/__init__.py。
+  3. pyproject.toml：版本 0.2.0.dev0，依赖仅 mcp==1.30.0，包发现覆盖 opslens 及子包，入口 opslens = opslens.cli:main。
+  4. README.md 顶部加一段状态说明：v0.2 重构进行中，设计见 docs/spec/，其余内容待 DOC-001 重写。
+  5. 新增 CHANGELOG.md，写 0.2.0（未发布）一节的开头。
+  6. tests/test_baseline.py（长期保留的守卫测试）：
+     - v0.1 文件不存在；
+     - opslens 包内除 server.py 外没有任何模块导入 mcp（用 ast 扫描）；
+     - opslens 包内没有 shell=True、os.system、os.popen（用 ast 扫描）；
+     - contracts/validate.py 的 main() 返回 0；
+     - pyproject 版本与 opslens.__version__ 一致。
+acceptance:
+- v0.1 的代码、测试、示例、部署文件已删除
+- opslens/__init__.py 与 pyproject.toml 版本均为 0.2.0.dev0，运行期依赖只有 mcp==1.30.0
+- tests/test_baseline.py 通过，且包含 mcp 导入守卫和 shell 调用守卫
+scope:
+  allow:
+  - opslens/**
+  - tests/**
+  - examples/**
+  - deploy/opslens.service
+  - deploy/sshd.match
+  - pyproject.toml
+  - README.md
+  - CHANGELOG.md
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: contracts
+    run: python3 contracts/validate.py
+    timeout_sec: 60
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

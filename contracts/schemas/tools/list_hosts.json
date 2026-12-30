@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["hosts"],
+  "properties": {
+    "hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host_id", "address", "labels", "sensitivity", "tool_groups", "sudo"],
+        "properties": {
+          "host_id": {"$ref": "../defs/host_id.json"},
+          "address": {"type": "string"},
+          "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+          "sensitivity": {"enum": ["standard", "restricted", "metadata_only"]},
+          "tool_groups": {"type": "array", "items": {"type": "string"}},
+          "sudo": {"type": "boolean"}
+        }
+      }
+    }
+  }
+}

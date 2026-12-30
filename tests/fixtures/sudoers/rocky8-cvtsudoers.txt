@@ -1,0 +1,23 @@
+{
+  "Defaults": [
+    {"Options": [{"env_reset": true}, {"secure_path": "/usr/sbin:/usr/bin"}]},
+    {"Binding": [{"username": "opslens-ro"}], "Options": [{"requiretty": false}, {"lecture": false}]}
+  ],
+  "Cmnd_Aliases": {
+    "OL_SSHD": [{"command": "/sbin/sshd -T"}, {"command": "/usr/sbin/sshd -T"}],
+    "OL_PWSTATUS": [{"command": "/bin/passwd -S -a"}, {"command": "/usr/bin/passwd -S -a"}],
+    "OL_LOGINS": [{"command": "/bin/lslogins -p -a --export --time-format=iso"}, {"command": "/usr/bin/lslogins -p -a --export --time-format=iso"}]
+  },
+  "User_Specs": [
+    {"User_List": [{"username": "root"}], "Host_List": [{"hostname": "ALL"}],
+     "Cmnd_Specs": [{"runasusers": [{"username": "ALL"}], "runasgroups": [{"usergroup": "ALL"}],
+                     "Commands": [{"command": "ALL"}]}]},
+    {"User_List": [{"usergroup": "wheel"}], "Host_List": [{"hostname": "ALL"}],
+     "Cmnd_Specs": [{"runasusers": [{"username": "ALL"}], "Options": [{"authenticate": false}],
+                     "Commands": [{"command": "ALL"}, {"command": "/usr/sbin/sshd -T", "negated": true}]}]},
+    {"User_List": [{"username": "opslens-ro"}], "Host_List": [{"hostname": "ALL"}],
+     "Cmnd_Specs": [{"Options": [{"authenticate": false}],
+                     "Commands": [{"cmndalias": "OL_SSHD"}, {"cmndalias": "OL_LOGINS"},
+                                  {"cmndalias": "OL_PWSTATUS"}]}]}
+  ]
+}

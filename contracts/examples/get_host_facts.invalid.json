@@ -1,0 +1,33 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_host_facts",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "hostname": "app-01.example.internal",
+    "os": {
+      "id": "rocky",
+      "version": "8.9",
+      "pretty_name": "Rocky Linux 8.9 (Green Obsidian)"
+    },
+    "arch": "x86_64",
+    "uptime_s": 8640000,
+    "virtualization": "vmware",
+    "cpu_count": 8,
+    "mem_total_kib": 16265212,
+    "time_synchronized": true,
+    "addresses": [
+      {
+        "interface": "ens192",
+        "family": "ipv4",
+        "address": "192.0.2.11",
+        "prefix_len": 24
+      }
+    ]
+  },
+  "host_id": "app-01"
+}

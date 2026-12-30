@@ -1,0 +1,46 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-002
+title: 目标机接入材料：sudoers 模板与接入手册
+owner: claude
+type: docs
+risk: medium
+depends_on:
+- INF-001
+contracts:
+- contracts/catalog.md
+context_files:
+- docs/spec/12-security.md
+- docs/spec/02-product-requirements.md
+description: |
+  编写目标机管理员使用的接入材料。
+  - deploy/sudoers.d/opslens-ro：内容与 contracts/catalog.md 的"sudoers 模板内容（M1）"逐行一致。
+  - docs/onboarding.md：创建账户（无口令、不加入高权限组、可选加入 adm 与 systemd-journal）、
+    下发带 restrict 选项的公钥、放置 sudoers（先 visudo -cf 校验，权限 0440）、在工作站登记主机指纹到专用 known_hosts、
+    写配置、运行 opslens check-host；账户名不是 opslens-ro 时如何替换；撤销步骤；不建议的做法（通用 sudo、加入 docker 组、共用管理员密钥）。
+  - tests/test_deploy.py：断言模板中每条规则的命令都在 catalog.md 的 sudo 条目内且反之亦然；没有通配符、没有 ALL 命令；
+    `visudo -cf` 语法检查通过（没有 visudo 时该断言失败而不是跳过）。
+acceptance:
+- sudoers 模板与 catalog.md 一致，且通过 visudo -cf 语法检查
+- 模板不含通配符，不授权 ALL 命令
+- 接入手册覆盖创建、接入检查、撤销三部分，命令可直接复制执行
+scope:
+  allow:
+  - deploy/**
+  - docs/onboarding.md
+  - tests/test_deploy.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: deploy
+    run: python3 -m unittest discover -s tests -p "test_deploy*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

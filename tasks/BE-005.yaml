@@ -1,0 +1,79 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-005
+title: 命令目录与工具规格
+owner: codex
+type: security
+skills:
+- security-check
+- backend-development
+- backend-testing
+risk: medium
+depends_on:
+- INF-001
+contracts:
+- contracts/catalog.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/validate.py
+context_files:
+- docs/spec/06-architecture.md
+description: |
+  实现 opslens/catalog/（命令目录）与 opslens/toolspec.py（工具规格与参数校验）。
+
+  catalog：
+  - @dataclass(frozen=True) Entry(id, argv: tuple[str, ...], sudo: bool, timeout_s: int = 10, max_bytes: int = 1048576,
+    params: Mapping[str, Callable[[Any], str]] = {})。占位符写作 "{unit}" 这样的独立参数。
+  - ENTRIES: Mapping[str, Entry]，包含 contracts/catalog.md 的 M1 命令表和"接入检查命令"的全部条目，
+    id、命令、是否 sudo 与文档逐字一致。除此之外不得有任何条目。
+  - render(entry_id, **params) -> tuple[str, ...]：校验参数后替换占位符，返回参数数组（不含 env/timeout/sudo 包装）。
+    缺参数、多参数、校验不通过抛 ValueError。占位符规则见 catalog.md 的"占位符校验"与"接入检查命令"：
+    unit、pids（接受 int 序列，1 到 500 个正整数，以逗号连接）、home、user。
+  - 目录条目的 argv 中不得出现 shell 元字符（| > < ; & ` $ 换行），模块导入时自检。
+
+  toolspec：见 contracts/python-api.md 的 `opslens.toolspec` 一节。TOOL_SPECS 与 contracts/tools.json 中
+  status=frozen 的 8 个工具完全一致（代码中保留一份，不在运行期读取 contracts/）。
+  validate_arguments 实现 input_schema 用到的 JSON Schema 子集（type、required、properties、
+  additionalProperties=false、enum、pattern、minimum、maximum），bool 不算 integer，不做类型转换。
+
+  测试：
+  - 解析 contracts/catalog.md 的表格，断言 ENTRIES 的 (id, 命令文本, 是否 sudo) 集合与文档完全相等。
+  - 断言 TOOL_SPECS 与 contracts/tools.json 的 frozen 工具在 name、group、description、input_schema 上完全相等。
+  - 对 contracts/examples/*.args.json 的每个用例，validate_arguments 的结论与 contracts/validate.py 的
+    check_arguments 一致（valid 通过，invalid 拒绝）。
+  - render 的注入用例：unit 为 "a.service;reboot"、"--help.service"、"../x.service"、含空格或换行，pids 含非整数、0、负数、超过 500 个。
+acceptance:
+- ENTRIES 与 contracts/catalog.md 的两张命令表完全一致，多一条或少一条测试即失败
+- TOOL_SPECS 与 contracts/tools.json 的 frozen 工具完全一致
+- contracts/examples/*.args.json 的全部合法与非法用例判定正确
+- render 对全部注入用例抛 ValueError；合法 unit 渲染结果中 unit 位于 '--' 之后
+scope:
+  allow:
+  - opslens/catalog/**
+  - opslens/toolspec.py
+  - tests/test_catalog.py
+  - tests/test_toolspec.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: contracts
+    run: python3 contracts/validate.py
+    timeout_sec: 60
+  - name: catalog
+    run: python3 -m unittest discover -s tests -p "test_catalog*.py" -v
+    timeout_sec: 300
+  - name: toolspec
+    run: python3 -m unittest discover -s tests -p "test_toolspec*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

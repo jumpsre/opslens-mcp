@@ -1,0 +1,28 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-008
+title: 契约 0.5.0：HTTP 服务形态（服务配置、调用方与令牌、按调用方授权、HTTP 层约定）
+owner: claude
+type: docs
+risk: medium
+depends_on: []
+contracts: [contracts/python-api.md]
+context_files: [docs/spec/13-milestones.md]
+description: |
+  M4 的契约：config 增加 [server] 与 [principals.*]；opslens.auth 接口；Gateway.call 增加 principal 与 source；
+  按调用方授权与敏感级别下限；审计表结构版本 2（source 列、auth_event 表）；HTTP 层状态码约定；CLI 新子命令。
+  不改工具清单与命令目录，不新增 sudo 命令。stdio 模式行为不变。
+acceptance:
+  - contracts/validate.py 通过（含新的 HTTP 配置示例）；09 有 0.5.0 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

@@ -1,0 +1,47 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-012
+title: 命令目录同步契约 0.2.2
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: low
+depends_on: [CT-001, BE-005]
+contracts: [contracts/catalog.md, contracts/validate.py]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  契约升级到 0.2.2 后，contracts/catalog.md 的 M1 命令表有变化：proc.list 与 proc.list_nounit 的命令文本改变，
+  新增 proc.comm。把 opslens/catalog/__init__.py 的 ENTRIES 同步为与 contracts/catalog.md 完全一致
+  （tests/test_catalog.py 中已有的"与文档完全相等"测试应当先失败、同步后通过）。
+  不要改动其他条目、render 的行为或 opslens/toolspec.py。如测试中有写死旧命令文本的断言，一并更新。
+acceptance:
+  - ENTRIES 与 contracts/catalog.md 的两张命令表完全一致（含 proc.comm）
+  - 既有的注入用例与模板自检测试仍然通过
+scope:
+  allow:
+    - opslens/catalog/**
+    - tests/test_catalog.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: catalog
+      run: python3 -m unittest discover -s tests -p "test_catalog*.py" -v
+      timeout_sec: 300
+    - name: toolspec
+      run: python3 -m unittest discover -s tests -p "test_toolspec*.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

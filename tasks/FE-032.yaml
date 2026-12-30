@@ -1,0 +1,37 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-032
+title: 契约 0.6.0 的文档、Skill 与部署脚本同步
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-061]
+contracts: [contracts/catalog.md, contracts/python-api.md]
+context_files: [docs/reports/integration-2026-12-30-m4.md]
+description: |
+  docs/onboarding.md（八条 sudo 命令、OL_PWSTATUS、已装旧模板须重装、RHEL 系可删 OL_PWSTATUS）；docs/client-setup.md 排障表；
+  skills/security-baseline/SKILL.md（A2 空口令：null 的处理、password_locked 的含义、password_empty_source）；
+  README 与 CHANGELOG。
+acceptance:
+  - test_docs、test_skills（如有）通过；文档中的 sudo 命令与 contracts/catalog.md 一致
+scope:
+  allow:
+    - docs/onboarding.md
+    - docs/client-setup.md
+    - docs/deploy-http.md
+    - skills/**
+    - README.md
+    - CHANGELOG.md
+    - tests/test_docs.py
+    - tests/test_skills.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

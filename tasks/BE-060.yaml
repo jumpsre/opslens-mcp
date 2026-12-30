@@ -1,0 +1,49 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-060
+title: CLI：serve-http、token new、principal list/show、audit --auth（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [BE-059]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  按 contracts/python-api.md 的 opslens.cli（0.5.0）表实现：
+  - serve-http：做契约列出的启动检查（存在 [server]；至少一个调用方；非 behind_proxy 时 TLS 证书与私钥存在、私钥不被组或其他用户读取；
+    审计库可写；control_dir 可用），失败以退出码 2 结束并在 stderr 给出一句明确消息；通过后在函数内部延迟导入 opslens.server_http 并调用 run(config)。
+    opslens/server_http.py 由另一张卡实现，本卡不要创建它；测试用 unittest.mock 注入一个假模块来验证调用。
+  - token new：打印令牌一次，以及一行可粘贴进配置的 digest = "…"；不读配置、不写文件。
+  - principal list / show：字段见契约；不输出摘要；--json 输出稳定的键。过期判断与 Authenticator 一致。
+  - audit --auth：列出 auth_event；audit 的既有输出增加 source 列（--json 中增加 source 键）。
+  既有子命令的行为与退出码不变。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - serve-http 的每条启动检查各有失败用例（退出码 2）与一个通过用例（假 server_http.run 被调用一次）
+  - token new 输出的摘要等于 token_digest(令牌)；两次运行结果不同
+  - principal show 对示例 HTTP 配置中 alice 与 inspection-bot 的输出与手算结果一致；不存在的名称退出码 1
+scope:
+  allow:
+    - opslens/cli.py
+    - tests/test_cli.py
+    - tests/test_cli_http.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: cli
+      run: python3 -m unittest discover -s tests -p "test_cli*.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

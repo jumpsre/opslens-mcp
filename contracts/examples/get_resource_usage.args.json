@@ -1,0 +1,21 @@
+{
+  "tool": "get_resource_usage",
+  "valid": [
+    {
+      "host_id": "app-01"
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01; id"
+    },
+    {
+      "host_id": "app-01",
+      "command": "id"
+    },
+    {},
+    {
+      "host_id": "app-01\n"
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-030
+title: 工具：list_connections、get_network_config、list_containers
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-020
+- BE-023
+- BE-026
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/schemas/tools/list_connections.json
+- contracts/schemas/tools/get_network_config.json
+- contracts/schemas/tools/list_containers.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/connections.py、netconfig.py、containers.py 中的三个工具。
+
+  处理器约定见 opslens/tools/__init__.py（ToolContext、ToolError、HANDLERS 自动发现）与现有的 opslens/tools/processes.py、
+  services.py、network.py——先读它们，复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助，不要另起一套。
+  每个工具的命令、退路和各种失败的处理见 contracts/catalog.md 的 M2 命令表"说明"列；敏感级别行为见 docs/spec/09-api-contracts.md
+  的"敏感级别对 M2 工具的影响"（用 ctx.withheld 判断）；错误原因见 contracts/errors.md 的"原因"表（ToolError(code, reason)，
+  reason 用 BE-023 在网关中定义的内部键）。
+  测试：用注入的假 Transport（按 argv 返回 tests/fixtures 样例）；对每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  含合成密钥的样例在返回值、证据库、审计三处都不出现原值。
+
+  list_connections：主机 sudo=true 先执行 net.conn_sudo，被拒或 sudo=false 则 net.conn（与 opslens/tools/network.py 的 list_listeners 同一模式）。
+    另执行 net.listen（不用 sudo）并用 parsers.network.parse_ss 取本机 TCP 监听端口集合，交给 parsers.connections.aggregate 判定方向；
+    net.listen 失败时全部按出站处理并记缺口。limit 默认 100；被截断记 TRUNCATED。
+    attribution：使用的是 net.conn_sudo 且成功 → full；否则有任一连接缺 pid → 已有 pid 的为 partial、全无为 none，并记 PERMISSION_DENIED
+    （field 为 "outbound[].pid"，detail 说明缺少 'ss -H -tnp state established' 的 sudo 规则）。没有任何连接时为 full。
+    process 名经 redact_text。
+  get_network_config：host.addresses + net.links → merge_interfaces；net.routes4、net.routes6 合并，最多 500 条（超出记 TRUNCATED）；
+    net.resolv、net.hosts 读不到时字段为 None 并记缺口；hosts 最多 200 条。字符串经 redact_text。
+  list_containers：主机 sudo=true 先 ctr.docker_sudo，被拒或 sudo=false 则 ctr.docker。两者都因权限失败（sudo 被拒且普通用户连不上 Docker 套接字：
+    stderr 含 "permission denied"，不区分大小写）→ PERMISSION_DENIED。docker 不存在（退出码 127）→ UNSUPPORTED。FormatUnsupported → UNSUPPORTED。
+    command 经 redact_cmdline 并截断到 2048；restricted 主机为 None 并记 WITHHELD_BY_POLICY。name、image、status、ports 经 redact_text。
+    容器按 name 排序，最多 500 个（超出记 TRUNCATED），total_count 为真实数量。跳过的坏行记 PARSE_FAILED。
+acceptance:
+- 三个工具的成功结果通过 check_result
+- list_connections：sudo 成功为 full；sudo 被拒退到普通命令并有 PERMISSION_DENIED 缺口；sudo=false 时不发出 sudo 命令；方向判定正确
+- list_containers：sudo、无权限、未安装、旧版格式四种情形；含合成密钥的启动命令被遮盖；restricted 的 command 为 None
+- get_network_config：resolv 或 hosts 读不到时为 None 且有缺口
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/connections.py
+  - opslens/tools/netconfig.py
+  - opslens/tools/containers.py
+  - tests/test_tools_connections.py
+  - tests/test_tools_netconfig.py
+  - tests/test_tools_containers.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-connections
+    run: python3 -m unittest discover -s tests -p "test_tools_connections*.py" -v
+    timeout_sec: 300
+  - name: tools-netconfig
+    run: python3 -m unittest discover -s tests -p "test_tools_netconfig*.py" -v
+    timeout_sec: 300
+  - name: tools-containers
+    run: python3 -m unittest discover -s tests -p "test_tools_containers*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

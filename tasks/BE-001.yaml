@@ -1,0 +1,70 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-001
+title: 配置加载与授权策略
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on:
+- INF-001
+contracts:
+- contracts/python-api.md
+- contracts/schemas/config.json
+- contracts/schemas/defs/host_settings.json
+- contracts/examples/config.example.toml
+- contracts/errors.md
+context_files:
+- docs/spec/12-security.md
+- docs/spec/09-api-contracts.md
+description: |
+  实现 opslens/config.py 与 opslens/policy.py。
+
+  config.py：按 contracts/python-api.md 的 `opslens.config` 一节实现 ConfigError、HostConfig、Config、load()。
+  - 用 tomllib 读取；把 [defaults] 合并进每台主机后，按 contracts/schemas/config.json 的约束校验
+    （在代码中实现等价校验，不要在运行期读取 contracts/ 目录）。
+  - 展开 ~；address 用 ipaddress 规范化；host_id 须匹配 ^[a-z][a-z0-9_-]{0,47}$。
+  - 配置文件可被组或其他用户写入时抛 ConfigError。未知键抛 ConfigError 并指出键名。
+  - digest 为文件字节的 sha256 十六进制。
+
+  policy.py：纯函数，无 I/O。
+  - authorize(config, host_id, tool_group) -> HostConfig | None：主机不存在、或该主机未启用该工具组时返回 None
+    （调用方统一转为 DENIED，不区分原因）。
+  - 按 docs/spec/09-api-contracts.md 的"敏感级别对 M1 工具的影响"表提供判定：
+    tool_allowed(sensitivity, tool) -> bool，以及 withhold_fields(sensitivity, tool) -> tuple[str, ...]
+    （restricted 下 list_processes 为 ("cmdline",)，get_service_detail 为 ("exec_start", "environment_keys")）。
+  - 滑动窗口限速器 RateLimiter(calls_per_minute, clock=time.monotonic)，allow(subject) -> bool。
+acceptance:
+- load() 能加载 contracts/examples/config.example.toml，db-01 继承 defaults 且 sudo=False、sensitivity=restricted
+- 缺 address、未知键、非法 host_id、非法地址、文件可被他人写入，各自抛 ConfigError 且消息含字段名
+- policy 对未知主机和未启用工具组均返回 None；敏感级别矩阵与 09 文档的表逐格一致（测试逐格断言）
+- 限速器在注入时钟下行为确定：窗口内第 N+1 次被拒，窗口滑过后恢复
+scope:
+  allow:
+  - opslens/config.py
+  - opslens/policy.py
+  - tests/test_config.py
+  - tests/test_policy.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: config
+    run: python3 -m unittest discover -s tests -p "test_config*.py" -v
+    timeout_sec: 300
+  - name: policy
+    run: python3 -m unittest discover -s tests -p "test_policy*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

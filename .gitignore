@@ -4,7 +4,18 @@ __pycache__/
 *.sqlite*
 .env*
 private/
-reports/
+/reports/
 *.pem
 *.key
 /snapshot.json
+
+# >>> ccx runtime (managed by ccx init) >>>
+.ccx/state/
+.ccx/runs/
+.ccx/locks/
+.ccx/worktrees/
+.ccx/reviews/
+.ccx/backups/
+*.ccx.new
+.claude/settings.json.ccx-backup-*
+# <<< ccx runtime <<<

@@ -1,0 +1,100 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-027
+title: 工具：read_config、list_directory、read_log
+owner: codex
+type: security
+skills:
+- security-check
+- api-implementation
+- backend-testing
+risk: medium
+depends_on:
+- BE-020
+- BE-021
+- BE-023
+- BE-024
+- CT-003
+contracts:
+- contracts/catalog.md
+- contracts/errors.md
+- contracts/tools.json
+- contracts/python-api.md
+- contracts/schemas/tools/read_config.json
+- contracts/schemas/tools/list_directory.json
+- contracts/schemas/tools/read_log.json
+- contracts/examples/read_config.restricted.valid.json
+context_files:
+- docs/spec/02-product-requirements.md
+- docs/spec/09-api-contracts.md
+- docs/spec/12-security.md
+description: |
+  实现 opslens/tools/files.py 中的 read_config、list_directory、read_log。这是 M2 中安全要求最高的一张卡：严格按
+  contracts/catalog.md "路径策略"的 9 步检查顺序实现，顺序本身是验收内容。
+
+  处理器约定见 opslens/tools/__init__.py（ToolContext、ToolError、HANDLERS 自动发现）与现有的 opslens/tools/processes.py、
+  services.py、network.py——先读它们，复用 parse_listing、optional_mapping、_failure、_redact 等现成辅助，不要另起一套。
+  每个工具的命令、退路和各种失败的处理见 contracts/catalog.md 的 M2 命令表"说明"列；敏感级别行为见 docs/spec/09-api-contracts.md
+  的"敏感级别对 M2 工具的影响"（用 ctx.withheld 判断）；错误原因见 contracts/errors.md 的"原因"表（ToolError(code, reason)，
+  reason 用 BE-023 在网关中定义的内部键）。
+  测试：用注入的假 Transport（按 argv 返回 tests/fixtures 样例）；对每个结果调用 contracts/validate.py 的 check_result；
+  contracts/examples/<工具>.args.json 的每个非法参数返回 INVALID_ARGUMENT 且假 Transport 未被调用；
+  含合成密钥的样例在返回值、证据库、审计三处都不出现原值。
+
+  共同流程（建议抽成一个内部函数）：
+  1. pathpolicy.check(host, tool, 模型给的 path)；PathDenied → ToolError("DENIED")。此前不得调用 ctx.run。
+  2. file.realpath：不存在 → UNSUPPORTED/not_found；stderr 含 Permission denied → PERMISSION_DENIED/file_mode。
+  3. 对 realpath 输出（去掉结尾换行）再次 pathpolicy.check；输出不符合 path 字符集（catalog.render 抛 ValueError）或策略不通过 → DENIED。
+  4. file.stat 作用于解析后的路径；类型不符 → UNSUPPORTED/not_regular_file 或 not_directory。
+  5. 之后的 file.head / file.tail / dir.list 一律使用解析后的路径。
+
+  read_config：restricted 主机在第 4 步后返回元数据，content、line_count、encoding 为 None 并记 WITHHELD_BY_POLICY，不执行 file.head。
+    否则 file.head →（size_bytes > 262144 时 textio.strip_partial_lines(last=True)）→ textio.decode（BinaryData → UNSUPPORTED/binary_file）→ ctx.redact_text → content。
+  truncated 为 size_bytes > 262144。必须先在字节层面去掉不完整的行再解码（契约 0.3.1）：按字节截取会切在多字节字符中间，直接解码会把中文文本误判为二进制。
+    line_count 为返回内容的行数。
+  read_log：file.tail →（size_bytes > 1048576 时 textio.strip_partial_lines(first=True)）→ decode → 按行拆分 → 逐行 redact_text → select_lines(contains, max_lines 默认 200)。
+    scanned_lines、matched_lines 按契约；truncated 为"文件大于 1 MiB"或"匹配行多于返回行"。对 .gz 等压缩文件靠 binary 检测拒绝。
+  list_directory：dir.list → parsers.files.parse_dir_list；条目按 name 排序，最多 1000 条（超出记 TRUNCATED），total_count 为真实数量；
+    跳过的畸形行记 PARSE_FAILED 缺口。名称经 ctx.redact_text。目录中即使有命中拒绝清单的文件也照常列出其元数据。
+
+  必须有的测试（假 Transport 记录每次收到的 argv）：
+  - 路径在允许范围外、命中拒绝清单：返回 DENIED 且假 Transport 一次都没被调用。
+  - 符号链接逃逸：realpath 返回允许范围之外的路径或密钥文件路径 → DENIED，且未执行 file.stat/file.head。
+  - realpath 返回含空格或异常字符的路径 → DENIED。
+  - 读取用的是解析后的路径而不是模型给的路径（断言 file.head 的 argv）。
+  - restricted 主机：read_config 不执行 file.head；read_log 直接 DENIED（由网关策略）。
+  - 含 NUL 的数据 → UNSUPPORTED/binary_file；GB18030 日志能读且 encoding 正确。
+  - 含合成密钥的配置与日志：返回值、证据、审计中都没有原值，redactions 大于 0。
+  - contains 过滤、max_lines 截断、大文件首行丢弃。
+  - 大于 1 MiB 的中文 UTF-8 日志（假 Transport 返回的数据从一个多字节字符中间开始）能读出且 encoding 为 utf-8；大于 256 KiB 的中文配置同理（数据在多字节字符中间结束）。
+acceptance:
+- 路径策略 9 步的每个失败分支都有测试，且断言在该步之前没有多余的远程命令
+- 符号链接逃逸与读取路径替换两个用例通过
+- 三个工具的成功结果通过 check_result；restricted 的 read_config 与 contracts/examples/read_config.restricted.valid.json 形态一致
+- 密钥不出现在返回值、证据、审计中
+- 非法参数用例返回 INVALID_ARGUMENT 且假 Transport 未被调用
+scope:
+  allow:
+  - opslens/tools/files.py
+  - tests/test_tools_files.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: tools-files
+    run: python3 -m unittest discover -s tests -p "test_tools_files*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

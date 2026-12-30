@@ -1,0 +1,39 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-030
+title: HTTP 服务层：opslens.server_http（契约 0.5.0）
+owner: claude
+type: frontend
+risk: high
+approved_by: jumpsre
+depends_on: [BE-059]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  opslens/server_http.py：MCP Streamable HTTP（无状态、JSON 应答）+ TLS + 令牌认证 + Host/Origin 校验 + 请求体上限 + /healthz，
+  按 contracts/python-api.md 的 opslens.server_http 与 contracts/errors.md 的 HTTP 层实现。取消与关停时的审计收尾沿用 opslens.server 的做法。
+  tests/test_baseline.py 的"只有 server 可导入 mcp"守卫扩展为允许 server_http，并约束 starlette/uvicorn 只出现在 server_http。
+  完成后交独立子代理审核。
+acceptance:
+  - 真实回环端口上的测试：认证各情形的状态码、工具列表过滤、调用结果与 Gateway.call 一致、未认证请求零网关调用
+  - 取消与关停后审计 START/END 成对
+scope:
+  allow:
+    - opslens/server_http.py
+    - tests/test_server_http.py
+    - tests/test_baseline.py
+    - pyproject.toml
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: server_http
+      run: '"${OPSLENS_VENV:-$HOME/.local/share/opslens-dev/venv}/bin/python" -m unittest discover -s tests -p "test_server*.py"'
+      timeout_sec: 600
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

@@ -1,0 +1,54 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-052
+title: 连接复用套接字目录的回退与启动检查（契约 0.4.2）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [CT-007]
+contracts: [contracts/catalog.md, contracts/python-api.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  真机测试中 state_dir 路径较长时，OpenSSH 以 "ControlPath too long" 失败，OpsLens 把它报成所有主机 UNAVAILABLE/connect（见报告 F-1）。
+  契约 0.4.2（contracts/catalog.md "SSH 调用"、contracts/python-api.md 执行器一节）规定了套接字目录的选择：
+  1. <state_dir>/cm 的绝对路径按 UTF-8 编码不超过 49 字节时使用它；
+  2. 否则，若环境变量 XDG_RUNTIME_DIR 是一个属于当前用户、且组和其他人不可写的已存在目录，使用 <XDG_RUNTIME_DIR>/opslens/cm-<h>，
+     其中 <h> 是 state_dir 绝对路径的 SHA-256 十六进制前 8 位；该路径同样不得超过 49 字节；
+  3. 都不满足时抛出 ConfigError，消息写明 state_dir 过长以及两种解决办法（缩短 state_dir，或提供 XDG_RUNTIME_DIR）。
+  请在 opslens/executor.py 提供 `control_dir(config: Config) -> Path`（创建目录、权限 0700、拒绝符号链接，沿用现有的 O_NOFOLLOW 做法），
+  _ssh_args 使用它；`opslens serve` 与 `opslens check-host` 在启动时先调用一次，失败按配置错误处理（退出码 2，stderr 给出消息），
+  不进入"主机不可用"的路径。ssh 子进程的环境不变（不要把 XDG_RUNTIME_DIR 传给 ssh）。
+  注意 opslens/server.py 不在本卡范围内：启动检查放在 cli.py 调用 serve 之前。
+acceptance:
+  - 三种情形各有单元测试（短路径、长路径回退、长路径且无可用运行时目录报 ConfigError）
+  - 回退目录权限 0700；XDG_RUNTIME_DIR 属主不符或可被他人写时不使用
+  - 长 state_dir 且无 XDG_RUNTIME_DIR 时 check-host 与 serve 以退出码 2 结束并给出明确消息
+scope:
+  allow:
+    - opslens/executor.py
+    - opslens/cli.py
+    - tests/test_executor.py
+    - tests/test_executor_ssh.py
+    - tests/test_cli.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: executor
+      run: python3 -m unittest discover -s tests -p "test_executor*.py" -v
+      timeout_sec: 300
+    - name: cli
+      run: python3 -m unittest discover -s tests -p "test_cli.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

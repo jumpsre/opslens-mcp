@@ -1,0 +1,48 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-022
+title: MCP 服务层：M3 工具上线后的说明与验证
+owner: claude
+type: frontend
+risk: low
+depends_on:
+- BE-045
+- BE-046
+- BE-047
+contracts:
+- contracts/tools.json
+- contracts/python-api.md
+context_files:
+- docs/spec/09-api-contracts.md
+description: |
+  27 个工具的处理器齐备后，服务层自动注册全部工具。本卡：
+  - opslens/server.py 的 INSTRUCTIONS 补充：安全类结果中 null 的口令状态表示无法判断而不是安全；get_firewall_status 不含规则；
+    get_cluster_evidence 是证据不是结论。
+  - tests/test_server.py：工具列表与 27 个 frozen 工具一致（现有断言自动覆盖）；新增经 MCP 客户端调用 M3 工具的用例：
+    metadata_only 主机调用 get_accounts 被拒；summarize_access_log 对范围外路径被拒且未执行远程命令。
+acceptance:
+- 客户端列出的 27 个工具与契约一致
+- server 测试全部通过
+scope:
+  allow:
+  - opslens/server.py
+  - tests/test_server.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: server
+    run: '"${OPSLENS_VENV:-$HOME/.local/share/opslens-dev/venv}/bin/python" -m unittest discover -s tests -p "test_server*.py"
+      -v'
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

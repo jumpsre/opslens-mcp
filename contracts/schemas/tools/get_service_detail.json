@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["unit", "description", "load_state", "active_state", "sub_state", "unit_file_state", "fragment_path", "main_pid", "exec_start", "user", "group", "working_directory", "restart", "restart_count", "active_since", "limit_nofile", "memory_current_bytes", "tasks_current", "environment_keys", "environment_files", "requires", "after"],
+  "properties": {
+    "unit": {"type": "string", "pattern": "\\.service$"},
+    "description": {"type": "string", "maxLength": 300},
+    "load_state": {"type": "string"},
+    "active_state": {"type": "string"},
+    "sub_state": {"type": "string"},
+    "unit_file_state": {"type": ["string", "null"]},
+    "fragment_path": {"type": ["string", "null"]},
+    "main_pid": {"type": ["integer", "null"], "minimum": 1},
+    "exec_start": {"type": ["string", "null"], "maxLength": 2048},
+    "user": {"type": ["string", "null"]},
+    "group": {"type": ["string", "null"]},
+    "working_directory": {"type": ["string", "null"]},
+    "restart": {"type": ["string", "null"]},
+    "restart_count": {"type": ["integer", "null"], "minimum": 0},
+    "active_since": {"type": ["string", "null"], "description": "RFC 3339 UTC ending in Z when the host reports UTC or a numeric offset; otherwise the host-local time without zone (YYYY-MM-DDTHH:MM:SS), because zone abbreviations such as CST are ambiguous."},
+    "limit_nofile": {"type": ["integer", "null"], "minimum": 0},
+    "memory_current_bytes": {"type": ["integer", "null"], "minimum": 0},
+    "tasks_current": {"type": ["integer", "null"], "minimum": 0},
+    "environment_keys": {"type": "array", "items": {"type": "string"}},
+    "environment_files": {"type": "array", "items": {"type": "string"}},
+    "requires": {"type": "array", "items": {"type": "string"}},
+    "after": {"type": "array", "items": {"type": "string"}}
+  }
+}

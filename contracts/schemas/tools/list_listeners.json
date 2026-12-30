@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["attribution", "listeners"],
+  "properties": {
+    "attribution": {"enum": ["full", "partial", "none"]},
+    "listeners": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["protocol", "family", "address", "port", "scope", "pid", "process", "user", "unit"],
+        "properties": {
+          "protocol": {"enum": ["tcp", "udp"]},
+          "family": {"enum": ["ipv4", "ipv6"]},
+          "address": {"type": "string"},
+          "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+          "scope": {"enum": ["all_interfaces", "loopback", "specific"]},
+          "pid": {"type": ["integer", "null"], "minimum": 1},
+          "process": {"type": ["string", "null"]},
+          "user": {"type": ["string", "null"]},
+          "unit": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

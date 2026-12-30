@@ -1,0 +1,33 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-001
+title: 契约 0.2.2：修正 ps 命令格式、参数正则语义与脱敏键名
+owner: claude
+type: docs
+risk: medium
+depends_on: []
+contracts: [contracts/catalog.md, contracts/validate.py, contracts/python-api.md]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  第一波审核中用真实主机输出验证时发现三处契约缺陷，升级为 0.2.2（均为兼容变更，无新增 sudo 命令）：
+  1. catalog.md：proc.list / proc.list_nounit 去掉定宽 comm 列（procps 在列超宽时会压缩后续列，定宽切片不可靠），
+     新增 proc.comm（`ps -eo pid=,comm=`）单独取程序名。
+  2. validate.py：pattern 按 ECMA 语义处理，结尾 `$` 不再放过换行；示例中补充带结尾换行的非法参数。
+  3. python-api.md：脱敏键名规范化规则、新增键名子串、按程序启用的短选项。
+  4. get_service_detail 的 active_since：时区无法确定时为主机本地时间（不带时区）。
+acceptance:
+  - contracts/validate.py 通过，且带结尾换行的 host_id、unit、label、name 示例被判为非法
+  - catalog.md 的 proc.* 条目为新格式并含 proc.comm
+  - 09 的变更记录有 0.2.2 一行
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

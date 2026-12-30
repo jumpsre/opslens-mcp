@@ -1,0 +1,41 @@
+{
+  "tool": "summarize_access_log",
+  "valid": [
+    {
+      "host_id": "app-01",
+      "path": "/var/log/nginx/access.log"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/log/httpd/access_log",
+      "top": 20
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/log/../../etc/shadow"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/log/nginx/access.log",
+      "top": 0
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/log/nginx/access.log",
+      "top": "10"
+    },
+    {
+      "host_id": "app-01",
+      "path": "/var/log/x;id"
+    },
+    {
+      "host_id": "app-01\n",
+      "path": "/var/log/nginx/access.log"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-002
+title: 契约 0.3.0：M2 的 11 个工具、路径策略与文本脱敏
+owner: claude
+type: docs
+risk: medium
+depends_on: []
+contracts: [contracts/tools.json, contracts/catalog.md, contracts/errors.md, contracts/python-api.md]
+context_files: [docs/spec/09-api-contracts.md, docs/spec/12-security.md, docs/spec/13-milestones.md]
+description: |
+  冻结 M2（排查与交维）的契约，升级到 0.3.0（新增工具，兼容）：
+  - 11 个工具的输入模式、结果模式、示例：read_config、list_directory、get_kernel_params、get_scheduled_tasks、
+    read_journal、read_log、get_process_detail、list_connections、get_network_config、get_io_stats、list_containers。
+  - get_runtime_info 从计划中移除（纯命令行解析，模型可自行完成，不值得单独成工具）。
+  - 命令目录新增 M2 命令表；占位符允许嵌入参数内部（/proc/{pid}/limits）。
+  - 新增 3 条 sudo 命令（用户已于 2026-12-29 批准）：ss 已建立连接、列出用户 crontab、docker ps。
+  - 路径策略：允许前缀、拒绝清单、解析后复核的顺序。
+  - 文本脱敏的 M2 规则；敏感级别对 M2 工具的影响。
+  - 顺带修订 M1 遗留：审计主体按 UID 查询、labels 键校验、解析异常统一、known_hosts 生效延迟说明。
+acceptance:
+  - contracts/validate.py 通过；M2 的 11 个工具状态为 frozen，各有数据模式与合法、非法结果示例及参数示例
+  - catalog.md 含 M2 命令表、路径策略、更新后的 sudoers 模板内容
+  - 09 文档有 0.3.0 变更记录与 M2 敏感级别表
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/09-api-contracts.md
+    - docs/spec/12-security.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+network: false

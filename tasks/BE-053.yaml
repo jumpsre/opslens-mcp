@@ -1,0 +1,56 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-053
+title: sudo 被拒后的缓存；check-host 的 sudo 与日志组提示（契约 0.4.2）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [CT-007]
+contracts: [contracts/catalog.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  真机测试发现（报告 F-4、F-5）：
+  A. 主机配置 sudo = true 而目标机没有对应 sudo 规则时，每次调用都会执行一次必然失败的 `sudo -n`，在目标机 auth.log 留下记录。
+     契约 0.4.2（contracts/catalog.md 通用规则中"sudo 被拒后的处理"）规定：某主机的某个 sudo 目录条目被判定为"权限被拒"后，
+     同一网关实例内 600 秒不再执行该条目；期间 ToolContext.run 直接返回一个会被 is_permission_denied 判为真的结果，
+     不调用传输层，不向 commands 追加记录。600 秒后恢复尝试；成功或其他类型的失败不进入缓存。
+     缓存键为 (host_id, entry_id)，放在网关实例上（不要用模块级全局状态，测试之间不得互相影响），时间用 time.monotonic，
+     时钟来源要可在测试中替换。工具返回给模型的结果与缺口和现在完全一致。check-host 不使用此缓存。
+  B. opslens/checkhost.py：
+     - sudo-rules 检查在配置启用了 sudo 而账户没有任何免密规则时，detail 改为
+       "Sudo not configured. Set sudo = false for this host to avoid failed sudo records in the target's auth log."
+     - log-groups 检查：systemd-journal 或 adm 任一存在即认为 journal 可读（两个组在 systemd 默认 ACL 下都能读系统 journal）；
+       只有两者都没有时才提示 read_journal 不可用。缺 adm 时关于 /var/log 文件的提示保留。两个组都没有问题时 PASS 的 detail 自行调整。
+acceptance:
+  - 缓存：首次被拒执行一次；600 秒内再次调用不触发传输层且结果仍为权限被拒；超过 600 秒后重新执行；不同主机、不同条目互不影响
+  - 被缓存跳过的调用不出现在审计的 commands 中
+  - check-host 的两处提示有测试；只在 adm 组的账户不再被提示 read_journal 不可用
+scope:
+  allow:
+    - opslens/tools/__init__.py
+    - opslens/gateway.py
+    - opslens/checkhost.py
+    - tests/test_gateway.py
+    - tests/test_checkhost.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway.py" -v
+      timeout_sec: 300
+    - name: checkhost
+      run: python3 -m unittest discover -s tests -p "test_checkhost.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

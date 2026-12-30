@@ -1,0 +1,44 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_service_detail",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "unit": "orders.service",
+    "description": "Orders API",
+    "load_state": "loaded",
+    "active_state": "active",
+    "sub_state": "running",
+    "unit_file_state": "disabled",
+    "fragment_path": "/etc/systemd/system/orders.service",
+    "main_pid": 2314,
+    "exec_start": "/usr/bin/java -Xms2g -Xmx4g -jar /opt/orders/orders.jar",
+    "user": "orders",
+    "group": "orders",
+    "working_directory": "/opt/orders",
+    "restart": "no",
+    "restart_count": 0,
+    "active_since": "2026-12-19T17:00:00",
+    "limit_nofile": 1024,
+    "memory_current_bytes": 3564748800,
+    "tasks_current": 96,
+    "environment_keys": [
+      "JAVA_HOME",
+      "DB_PASSWORD"
+    ],
+    "environment_files": [
+      "/etc/orders/orders.env"
+    ],
+    "requires": [
+      "system.slice"
+    ],
+    "after": [
+      "network.target"
+    ]
+  },
+  "host_id": "app-01"
+}

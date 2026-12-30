@@ -1,0 +1,94 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-042
+title: 解析器：账户、sudo 规则、sshd 配置
+owner: codex
+type: security
+skills:
+- security-check
+- backend-development
+- backend-testing
+risk: medium
+depends_on: []
+contracts:
+- contracts/python-api.md
+- contracts/catalog.md
+- contracts/schemas/tools/get_accounts.json
+- contracts/schemas/tools/get_sudo_rules.json
+- contracts/schemas/tools/get_sshd_config.json
+context_files:
+- docs/spec/12-security.md
+description: |
+  实现 opslens/parsers/accounts.py、sudoers.py、sshd.py，解析 M3 命令表中 acct.passwd、acct.group、acct.lslogins_sudo、sudo.rules_sudo、
+  ssh.effective_sudo、ssh.config_file 的输出。
+
+  通用要求（与已有解析器一致，先读 opslens/parsers/ 下现有模块）：
+  - 纯函数，输入命令 stdout 文本，输出普通 dict/list，字段名与对应 contracts/schemas/tools/*.json 一致。不做 I/O。
+  - 只抛包级 opslens.parsers.ParseError（或其子类）；对空串、截断行、多余列等畸形输入不得抛其他异常。
+  - 列表类解析对个别畸形行"跳过并计数"，返回 (结果, 跳过行数)；一行都解析不出且输入非空时才抛 ParseError。不要按固定列宽切片。
+  - 判定规则逐条按 contracts/python-api.md 的 "0.4.0 新增（M3）" 一节中 "解析与判定规则" 实现；规则中的集合与表格（高权限组、sshd 键、常见 set-uid 程序、已知软件表、命令行线索）作为模块常量，
+    内容与契约逐项一致，测试对常量做断言以防漂移。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 rocky8（或 rhel9）与 ubuntu2204 两种真实格式差异；
+    主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）。不得包含真实口令哈希或真实密钥（/etc/passwd 样例第二列为 x）。
+  - 测试用 contracts/validate.py 的 validate 对解析结果做模式校验。
+
+  accounts.py：
+  - parse_passwd（7 个冒号分隔字段；跳过 NIS 的 "+" 行与畸形行）→ [{user, uid, gid, home, shell}]。
+  - parse_group → {组名: {gid, members}}。
+  - parse_lslogins：`--export` 输出每行为若干 KEY="value"（值内可能有空格；用 shlex 或等价的引号感知拆分，不要按空格切）→
+    {用户: {empty: bool|None, locked: bool|None, last_change: str|None, max_days: int|None}}。"1"/"0" 为布尔，空串为 None。
+    PWD-CHANGE 原样返回（各版本日期格式不一，不要解析）。
+  - build_accounts(passwd, groups, logins | None) → 契约中的 data（除 total_count 的截断外）：can_login、system、uid0_accounts、
+    privileged_groups（成员含以该组为主组的账户，去重排序）、password_status_available。logins 为 None 时四个口令字段全为 None。
+  sudoers.py：
+  - parse_cvtsudoers(text) → {rules, defaults, unrestricted, nopasswd_unrestricted}（规则未截断，截断由工具层做）。
+    输入不是 JSON 对象时抛 ParseError。按契约处理用户/组/非 Unix 组/网络组的写法、别名展开（User_Aliases、Cmnd_Aliases、Runas_Aliases、Host_Aliases，
+    可嵌套一层；展开失败保留别名名称）、runasusers 缺省为 root、Options 中 authenticate=false 即 nopasswd、取反前缀。
+    Defaults 条目渲染为 "名称" 或 "名称=值" 或 "!名称" 的字符串（绑定到用户/主机的 Defaults 加上绑定对象的说明前缀，如 "opslens-ro: !requiretty"）。
+    样例须包含：root ALL=(ALL:ALL) ALL、%wheel 免密、带 Cmnd_Alias 的规则（本项目的 sudoers 模板就是别名形式，见 deploy/sudoers.d/opslens-ro
+    的结构——样例自行编写等价的 cvtsudoers JSON）、带 !命令 的规则、Defaults。
+  sshd.py：
+  - parse_effective(text)：`sshd -T` 每行 "键 值"（键已小写）→ settings（只保留契约列出的键；可重复键为列表；算法列表按逗号拆分）。
+  - parse_config_file(text)：sshd_config 语法（注释、键不区分大小写、键值间可为空白或 "="、值可带引号；首次出现的值生效——sshd 对多数键取第一次出现的值；
+    可重复键累积；Match 行及其后的内容忽略）→ 同样结构的 settings。
+acceptance:
+- 三个解析器对样例的输出通过对应契约模式
+- lslogins：值含空格、空值、布尔转换；非 root 样例不被本模块特殊处理（是否可信由工具层按是否 sudo 决定）
+- sudoers：别名展开、免密、取反、非 Unix 组、Defaults 渲染；unrestricted 与 nopasswd_unrestricted 正确
+- sshd：两种来源、可重复键、算法列表、Match 之后忽略、首次出现生效
+- 契约中的常量集合有断言；畸形输入只抛 ParseError
+scope:
+  allow:
+  - opslens/parsers/accounts.py
+  - opslens/parsers/sudoers.py
+  - opslens/parsers/sshd.py
+  - tests/test_parsers_accounts.py
+  - tests/test_parsers_sudoers.py
+  - tests/test_parsers_sshd.py
+  - tests/fixtures/accounts/**
+  - tests/fixtures/sudoers/**
+  - tests/fixtures/sshd/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-accounts
+    run: python3 -m unittest discover -s tests -p "test_parsers_accounts*.py" -v
+    timeout_sec: 300
+  - name: parsers-sudoers
+    run: python3 -m unittest discover -s tests -p "test_parsers_sudoers*.py" -v
+    timeout_sec: 300
+  - name: parsers-sshd
+    run: python3 -m unittest discover -s tests -p "test_parsers_sshd*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

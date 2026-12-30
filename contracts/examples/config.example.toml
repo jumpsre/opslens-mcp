@@ -1,0 +1,34 @@
+# OpsLens configuration. Default location: ~/.config/opslens/config.toml
+# This file holds no secrets: it only points at the SSH key and known_hosts files.
+
+[opslens]
+state_dir = "~/.local/state/opslens"   # audit.sqlite and SSH control sockets, mode 0700
+evidence_retention_days = 30
+audit_retention_days = 180
+
+[limits]
+calls_per_minute = 120
+global_concurrency = 5
+connect_timeout_s = 5
+
+# Settings inherited by every host unless overridden.
+[defaults]
+user = "opslens-ro"
+port = 22
+identity_file = "~/.ssh/opslens_ro_ed25519"
+known_hosts = "~/.config/opslens/known_hosts"
+sudo = true                      # the sudoers template is installed on the host
+sensitivity = "standard"         # standard | restricted | metadata_only
+tool_groups = ["inventory", "resources", "processes", "services", "network"]
+
+[hosts.app-01]
+address = "192.0.2.11"
+labels = { env = "prod", system = "orders", dc = "center-a" }
+read_paths = ["/etc/nginx", "/opt/orders/conf"]     # used from M2
+log_paths = ["/var/log/nginx", "/opt/orders/logs"]  # used from M2
+
+[hosts.db-01]
+address = "192.0.2.40"
+labels = { env = "prod", system = "orders", dc = "center-a", role = "database" }
+sensitivity = "restricted"
+sudo = false

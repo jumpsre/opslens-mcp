@@ -1,0 +1,60 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-050
+title: 时间同步判断改用不触发服务激活的命令（契约 0.4.2）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: low
+depends_on: [CT-007]
+contracts: [contracts/catalog.md]
+context_files: [docs/reports/realhost-2026-12-30.md]
+description: |
+  真机测试发现 `timedatectl show` 会经 D-Bus 在目标机上临时拉起 systemd-timedated（见报告 F-3）。契约 0.4.2 删除目录条目 host.timesync，
+  新增 host.timesync_files 与 host.timesync_chrony（命令、超时、输出上限以 contracts/catalog.md 为准），并在 contracts/python-api.md
+  "时间同步"一段写明了 time_synchronized 的取值规则。请按契约实现：
+  - opslens/catalog：删除旧条目，加入两条新条目（都不带 sudo）。
+  - opslens/parsers/host.py：删除 parse_timesync；新增对 stat 输出（每行一个存在的路径；部分路径不存在时退出码为 1 但 stdout 仍有效）
+    和 `chronyc -n tracking` 输出（看 "Leap status" 一行）的解析。
+  - opslens/tools/inventory.py：get_host_facts 两条命令都执行，按契约的优先顺序合并；两者都给不出结论时字段为 null 并记 UNSUPPORTED 缺口（field 为 time_synchronized）。
+    chronyc 不存在（127）不单独记缺口；任一命令超时按现有约定记 TIMEOUT。
+  - tests/fixtures/host 下原有的 timesync 样例换成新命令的样例（ubuntu：目录与文件都在；另加未同步、chrony 已同步、chrony 未同步、两者皆无）。
+  真实输出参考：已同步的 Ubuntu 上 stat 输出两行路径、退出码 0；未同步时只输出目录一行，stderr 有 "cannot statx"，退出码 1。
+  chronyc 已同步时含 "Leap status     : Normal"，未同步时为 "Leap status     : Not synchronised"；chronyd 未运行时退出码 1 且 stdout 含 "506 Cannot talk to daemon"，视为没有结论。
+acceptance:
+  - 目录测试（代码与 contracts/catalog.md 一致）通过
+  - 代码中不再出现 timedatectl
+  - 五种情形（timesyncd 已同步/未同步、chrony 已同步/未同步、皆无）各有测试
+scope:
+  allow:
+    - opslens/catalog/**
+    - opslens/parsers/host.py
+    - opslens/tools/inventory.py
+    - tests/test_catalog.py
+    - tests/test_parsers_host.py
+    - tests/test_tools_inventory.py
+    - tests/fixtures/host/**
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 300
+    - name: catalog
+      run: python3 -m unittest discover -s tests -p "test_catalog.py" -v
+      timeout_sec: 300
+    - name: host
+      run: python3 -m unittest discover -s tests -p "test_parsers_host.py" -v
+      timeout_sec: 300
+    - name: inventory
+      run: python3 -m unittest discover -s tests -p "test_tools_inventory.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

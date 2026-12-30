@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_accounts",
+  "host_id": "app-01",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": true,
+  "gaps": [
+    {
+      "code": "PERMISSION_DENIED",
+      "detail": "sudo rule for 'lslogins -p -a --export --time-format=iso' is not available; password status cannot be determined",
+      "field": "accounts[].password_empty"
+    }
+  ],
+  "redactions": 0,
+  "data": {
+    "password_status_available": false,
+    "password_empty_source": null,
+    "total_count": 3,
+    "accounts": [
+      {
+        "user": "root",
+        "uid": 0,
+        "gid": 0,
+        "home": "/root",
+        "shell": "/bin/bash",
+        "can_login": true,
+        "system": false,
+        "password_empty": null,
+        "password_locked": null,
+        "password_last_change": null,
+        "password_max_days": null
+      },
+      {
+        "user": "orders",
+        "uid": 1001,
+        "gid": 1001,
+        "home": "/home/orders",
+        "shell": "/bin/bash",
+        "can_login": true,
+        "system": false,
+        "password_empty": null,
+        "password_locked": null,
+        "password_last_change": null,
+        "password_max_days": null
+      },
+      {
+        "user": "nginx",
+        "uid": 996,
+        "gid": 993,
+        "home": "/var/lib/nginx",
+        "shell": "/sbin/nologin",
+        "can_login": false,
+        "system": true,
+        "password_empty": null,
+        "password_locked": null,
+        "password_last_change": null,
+        "password_max_days": null
+      }
+    ],
+    "uid0_accounts": [
+      "root"
+    ],
+    "privileged_groups": {
+      "wheel": [
+        "ops1"
+      ],
+      "docker": [
+        "orders"
+      ]
+    }
+  }
+}

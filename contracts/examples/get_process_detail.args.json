@@ -1,0 +1,35 @@
+{
+  "tool": "get_process_detail",
+  "valid": [
+    {
+      "host_id": "app-01",
+      "pid": 2314
+    }
+  ],
+  "invalid": [
+    {
+      "host_id": "app-01",
+      "pid": "2314"
+    },
+    {
+      "host_id": "app-01",
+      "pid": 0
+    },
+    {
+      "host_id": "app-01",
+      "pid": true
+    },
+    {
+      "host_id": "app-01"
+    },
+    {
+      "host_id": "app-01",
+      "pid": 1,
+      "signal": 9
+    },
+    {
+      "host_id": "app-01\n",
+      "pid": 2314
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-006
+title: 解析器：主机、资源、磁盘
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on:
+- INF-001
+contracts:
+- contracts/catalog.md
+- contracts/schemas/tools/get_host_facts.json
+- contracts/schemas/tools/get_resource_usage.json
+- contracts/schemas/tools/get_disk_usage.json
+context_files:
+- docs/spec/06-architecture.md
+description: |
+  实现 opslens/parsers/host.py、resources.py、disk.py，解析 contracts/catalog.md 中 host.*、res.*、disk.* 条目的输出。
+
+  通用要求：
+  - 每个解析函数是纯函数：输入命令的 stdout 文本（str），输出普通的 dict/list，字段名与对应的
+    contracts/schemas/tools/*.json 一致；无法解析时抛 opslens.parsers 中定义的 ParseError，不要返回猜测值。
+    ParseError 定义在你负责的任一模块中并从该模块导出（不要修改 opslens/parsers/__init__.py）。
+  - 不做 I/O，不调用子进程。对畸形输入（空串、截断的行、多余列）要么正确解析要么抛 ParseError，不得抛其他异常。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 centos7、rocky8（或 rhel9）、ubuntu2204 三种格式。
+    样例中的主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）；按你对各发行版真实输出格式的了解编写，
+    格式差异（列数、对齐、缺失字段）要真实。
+
+  host.py：parse_os_release（缺字段给 None）、parse_uname（kernel 如 "Linux 4.18.0-513.el8.x86_64"，arch）、
+  parse_uptime（整数秒）、parse_nproc、parse_meminfo（返回所需的 kB 整数：MemTotal、MemAvailable、SwapTotal、SwapFree；
+  老内核无 MemAvailable 时用 MemFree+Buffers+Cached 估算）、parse_virt（"none" → None）、
+  parse_timesync（"yes"/"no" → bool）、parse_addresses（`ip -o addr show`：跳过 lo，输出 interface、family、address、prefix_len）。
+
+  resources.py：parse_loadavg；parse_cpu_times（/proc/stat 的 cpu 汇总行）；
+  cpu_percentages(before, after) → busy/user/system/iowait/steal 百分比（保留 1 位小数；差值为 0 时全部 None）；
+  memory_summary(meminfo) → 契约中的 memory 对象（used_pct = (total-available)/total，保留 1 位小数）。
+
+  disk.py：parse_df（`df -PT -B1`）、parse_df_inodes（`df -Pi`；inode 总数为 0 或 "-" 时为 None）、
+  parse_mounts（/proc/mounts：挂载点 → 是否 ro；处理 \040 转义）、
+  merge_filesystems(df, inodes, mounts) → 契约中的 filesystems 列表：
+  剔除伪文件系统（tmpfs、devtmpfs、proc、sysfs、cgroup*、overlay、squashfs、efivarfs、autofs 等）；
+  挂载点含空格时能正确解析。
+acceptance:
+- 每个解析函数对三种发行版样例的输出通过对应契约模式的校验（测试导入 contracts/validate.py 的 validate）
+- 老内核无 MemAvailable、物理机 virt=none、df 挂载点含空格、inode 为 '-' 四个边界情形有测试
+- 空串、截断行等畸形输入只抛 ParseError
+- cpu_percentages 在构造的前后样本上结果精确到 1 位小数且各项不超过 100
+scope:
+  allow:
+  - opslens/parsers/host.py
+  - opslens/parsers/resources.py
+  - opslens/parsers/disk.py
+  - tests/test_parsers_host.py
+  - tests/test_parsers_resources.py
+  - tests/test_parsers_disk.py
+  - tests/fixtures/host/**
+  - tests/fixtures/resources/**
+  - tests/fixtures/disk/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-host
+    run: python3 -m unittest discover -s tests -p "test_parsers_host*.py" -v
+    timeout_sec: 300
+  - name: parsers-resources
+    run: python3 -m unittest discover -s tests -p "test_parsers_resources*.py" -v
+    timeout_sec: 300
+  - name: parsers-disk
+    run: python3 -m unittest discover -s tests -p "test_parsers_disk*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

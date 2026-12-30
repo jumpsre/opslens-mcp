@@ -1,0 +1,52 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-054
+title: 0.4.2 合并后的测试对齐（sudo 拒绝缓存、时间同步命令数）
+owner: codex
+type: backend
+skills: [backend-testing]
+risk: low
+depends_on: [BE-050, BE-052, BE-053]
+contracts: [contracts/catalog.md]
+context_files: []
+description: |
+  BE-050（时间同步改为两条命令）与 BE-053（sudo 条目被拒后 600 秒内不重试，缓存在 Gateway 实例上）各自在独立 worktree 中完成，
+  合并到集成分支后全量测试有 4 项失败，都是测试的假设过时，不是产品缺陷：
+  - test_gateway.GatewayTests.test_all_commands_denied：断言命令数 9，现在 get_host_facts 多一条命令（10）。
+  - test_tools_accounts.AccountTests.test_unavailable_status、test_tools_network.NetworkTests.test_distros_and_sudo_fallback、
+    test_tools_sshd.SshdTests.test_file：同一个 Gateway 上先后多次调用，期望每次都重新尝试 sudo 条目；现在第一次被拒后进入缓存，后续调用不再执行该条目。
+  - test_checkhost.CheckExitTests.test_risk_returns_one：测试配置的 state_dir 是不存在也无法创建的 /example；BE-052 之后 check-host 启动时要准备套接字目录，
+    因此以配置错误（退出码 2）结束，而测试期望 1。把该测试文件里的 state_dir 换成临时目录（tempfile，测试后清理），不要改变断言的退出码。
+  请只修改测试使其反映 0.4.2 的行为：需要"每次都尝试 sudo"的用例改为各用新的 Gateway（或注入可控时钟并推进超过 600 秒）；
+  不要修改 opslens/ 下的任何文件。若你认为某项失败反映的是产品缺陷，不要改测试去迁就它，在最终说明里写明。
+  验证只跑下面列出的测试文件（全量测试中需要 sshd 套接字或 mcp 的用例在沙箱内无法运行，由 Claude 在审核时另行执行）。
+acceptance:
+  - 列出的测试文件全部通过（全量测试由审核方在沙箱外执行）
+  - opslens/ 无改动
+scope:
+  allow:
+    - tests/test_gateway.py
+    - tests/test_tools_*.py
+    - tests/test_checkhost.py
+  deny:
+    - opslens/**
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway.py"
+      timeout_sec: 300
+    - name: tools
+      run: python3 -m unittest discover -s tests -p "test_tools_*.py"
+      timeout_sec: 300
+    - name: checkhost
+      run: python3 -m unittest discover -s tests -p "test_checkhost.py"
+      timeout_sec: 300
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

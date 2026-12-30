@@ -1,0 +1,74 @@
+# ccx task card. Schema: task-card.schema.json
+id: QA-002
+title: M2 回环 sshd 端到端测试
+owner: codex
+type: test
+skills:
+- backend-testing
+risk: low
+depends_on:
+- BE-027
+- BE-028
+- BE-029
+- BE-030
+- BE-031
+- BE-022
+contracts:
+- contracts/validate.py
+- contracts/tools.json
+- contracts/errors.md
+- contracts/catalog.md
+context_files:
+- docs/spec/15-testing.md
+- docs/spec/12-security.md
+description: |
+  在 tests/e2e/test_loopback_m2.py 编写 M2 的端到端测试：真实 ssh_transport + 临时回环 sshd（复用 tests/sshd_fixture.py 与
+  tests/e2e/test_loopback.py 的做法）+ 真实 Gateway，目标机是开发机本身、以当前用户登录。只连接 127.0.0.1 上自己启动的 sshd。
+
+  准备：在 fixture 的临时目录下建 conf/ 与 logs/ 两个目录并写入受控文件：一个含合成密钥（值含 EXAMPLE 字样，运行时拼接）的 properties 配置、
+  一个指向临时目录之外（如 /etc/hostname）的符号链接、一个名为 server.key 的文件、一个含 NUL 的二进制文件、一个几十行的日志（其中一行含合成密钥）。
+  配置中该主机的 read_paths 为 conf 目录、log_paths 为 logs 目录，sudo=true，tool_groups 全开。配置文件权限 0600。
+
+  用例（每个结果都用 contracts/validate.py 的 check_result 校验）：
+  1. read_config 读 properties：内容返回、合成密钥原值不出现、redactions 大于 0。
+  2. read_config：符号链接逃逸 → DENIED；server.key → DENIED；二进制文件 → UNSUPPORTED/binary_file；不存在的文件 → UNSUPPORTED/not_found；
+     允许范围外的 /etc/passwd → DENIED。
+  3. list_directory：列出 conf 目录，包含 server.key 的元数据；列 / → INVALID_ARGUMENT；列 /etc → DENIED。
+  4. read_log：返回最后若干行，contains 过滤生效，合成密钥被遮盖。
+  5. get_process_detail：对测试 sshd 的 pid（从 list_listeners 取得，属当前用户）→ open_fds 为整数、limits 含 open_files；对不存在的 pid → UNSUPPORTED/process_not_found。
+  6. get_kernel_params、get_io_stats、get_network_config：成功；network 的 interfaces 含 lo。
+  7. list_connections：成功；应包含到测试 sshd 端口的入站连接（本测试自身的 SSH 连接）。attribution 取任意值，但与 gaps 一致。
+  8. get_scheduled_tasks：成功；开发机上 sudo 是否免密未知，user_crontabs 为 None 时必须有对应缺口。
+  9. read_journal：开发机账户是否在 systemd-journal 组未知：成功，或 PERMISSION_DENIED 且 details.reason 为 journal_group，两者都接受，其他结果失败。
+  10. list_containers：成功、PERMISSION_DENIED、UNSUPPORTED 三者都接受（取决于开发机是否装有 Docker 及权限），其他结果失败。
+  11. 审计：每次调用有 START 与 END；commands 中的条目都在 catalog.md 的 M1 或 M2 命令表内；被 DENIED 的路径调用其 commands 为空（未执行远程命令）。
+  12. 只读验证：受控目录全部文件的 sha256 与 mtime 前后一致。
+  没有 sshd 且 OPSLENS_REQUIRE_SSHD=1 时必须失败而不是跳过。不得把开发机的采集结果写入仓库。
+  如实现与契约不符导致测试无法通过，不要修改 opslens/ 下的代码（不在范围内），在最终消息中报告。
+acceptance:
+- 12 组用例在真实 SSH 上通过
+- 路径被拒的调用在审计中没有任何远程命令
+- 合成密钥在返回值与审计库文件中都搜不到
+- OPSLENS_REQUIRE_SSHD=1 且缺少 sshd 时失败而非跳过
+scope:
+  allow:
+  - tests/e2e/test_loopback_m2.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: e2e
+    run: OPSLENS_REQUIRE_SSHD=1 python3 -m unittest discover -s tests/e2e -p "test_*.py" -v
+    timeout_sec: 900
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

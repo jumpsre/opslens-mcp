@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_listeners",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": true,
+  "gaps": [
+    {
+      "code": "PERMISSION_DENIED",
+      "detail": "sudo rule for 'ss -H -lntup' is not available; sockets owned by other users cannot be attributed",
+      "field": "listeners[].pid"
+    }
+  ],
+  "redactions": 0,
+  "data": {
+    "attribution": "none",
+    "listeners": [
+      {
+        "protocol": "tcp",
+        "family": "ipv4",
+        "address": "0.0.0.0",
+        "port": 8080,
+        "scope": "all_interfaces",
+        "pid": null,
+        "process": null,
+        "user": null,
+        "unit": null
+      },
+      {
+        "protocol": "tcp",
+        "family": "ipv4",
+        "address": "127.0.0.1",
+        "port": 6379,
+        "scope": "loopback",
+        "pid": null,
+        "process": null,
+        "user": null,
+        "unit": null
+      },
+      {
+        "protocol": "udp",
+        "family": "ipv6",
+        "address": "::",
+        "port": 323,
+        "scope": "all_interfaces",
+        "pid": null,
+        "process": null,
+        "user": null,
+        "unit": null
+      }
+    ]
+  },
+  "host_id": "app-01"
+}

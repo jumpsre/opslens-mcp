@@ -1,0 +1,42 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-020
+title: sudoers 模板改为别名形式并加入 M3 命令；接入手册更新
+owner: claude
+type: docs
+risk: medium
+depends_on: []
+contracts:
+- contracts/catalog.md
+context_files:
+- docs/spec/12-security.md
+description: |
+  - deploy/sudoers.d/opslens-ro：更新为 contracts/catalog.md "sudoers 模板内容"的代码块（Cmnd_Alias 形式，七条命令）。
+  - tests/test_deploy.py：解析别名定义与规则行；断言别名展开后的命令集合与 catalog.md 四张命令表中的 sudo 条目一一对应（按程序区分路径集合）、
+    规则行只引用已定义的别名且每个别名都被引用、无通配符、无需转义的特殊字符；visudo 语法检查保留。
+  - docs/onboarding.md：规则用途表增至七条；"单独删除某条"的做法改为删别名定义并从规则行去掉名字；check-host 新增的三项检查；
+    M3 安全类工具需要哪些规则、没有时各自如何降级；说明防火墙规则与 RHEL 系补丁未纳入及原因。
+acceptance:
+- 模板与 catalog.md 的代码块逐字一致并通过 visudo 语法检查
+- 别名展开后的命令集合与契约的 sudo 条目一致
+- 接入手册覆盖七条规则与删除方法
+scope:
+  allow:
+  - deploy/**
+  - docs/onboarding.md
+  - tests/test_deploy.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: deploy
+    run: python3 -m unittest discover -s tests -p "test_deploy*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

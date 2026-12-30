@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cpu", "memory"],
+  "properties": {
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "load1", "load5", "load15", "sample_interval_s", "busy_pct", "user_pct", "system_pct", "iowait_pct", "steal_pct"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 1},
+        "load1": {"type": "number", "minimum": 0},
+        "load5": {"type": "number", "minimum": 0},
+        "load15": {"type": "number", "minimum": 0},
+        "sample_interval_s": {"type": "number", "minimum": 0},
+        "busy_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "user_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "system_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "iowait_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "steal_pct": {"type": ["number", "null"], "minimum": 0, "maximum": 100}
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_kib", "available_kib", "used_pct", "swap_total_kib", "swap_free_kib"],
+      "properties": {
+        "total_kib": {"type": "integer", "minimum": 0},
+        "available_kib": {"type": "integer", "minimum": 0},
+        "used_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "swap_total_kib": {"type": "integer", "minimum": 0},
+        "swap_free_kib": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

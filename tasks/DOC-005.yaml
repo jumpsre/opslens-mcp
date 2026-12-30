@@ -1,0 +1,34 @@
+# ccx task card. Schema: task-card.schema.json
+id: DOC-005
+title: README、客户端接入与变更记录更新到 M4
+owner: claude
+type: docs
+risk: low
+depends_on: [QA-004, FE-031]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  README（两种运行形态、隔离说明）、docs/client-setup.md（以 URL + 令牌注册）、CHANGELOG、pyproject 版本说明。
+acceptance:
+  - 文档相对链接有效
+scope:
+  allow:
+    - README.md
+    - CHANGELOG.md
+    - docs/client-setup.md
+    - tests/test_docs.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

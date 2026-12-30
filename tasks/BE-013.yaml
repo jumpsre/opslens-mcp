@@ -1,0 +1,47 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-013
+title: 网关：单元不存在时给出明确原因
+owner: codex
+type: api
+skills: [api-implementation, backend-testing]
+risk: low
+depends_on: [BE-009]
+contracts: [contracts/errors.md, contracts/schemas/error.json]
+context_files: [docs/spec/09-api-contracts.md]
+description: |
+  get_service_detail 对不存在的单元抛出 ToolError("UNSUPPORTED", "unit not found")，但 opslens/gateway.py 的 _error
+  只对 UNAVAILABLE 保留原因，其余一律返回通用消息 "Required command or data unavailable."，模型无法区分
+  "目标机缺少 systemctl" 与 "单元名写错了"。
+  修改 _error：当 code 为 UNSUPPORTED 且 reason 为 "unit not found" 时，message 为 "Unit not found."，
+  并带 details {"reason": "unit_not_found"}。原因取值使用代码内的固定白名单映射，不得把任意 reason 字符串透传到响应中。
+  其他行为不变。错误体仍须符合 contracts/schemas/error.json。
+acceptance:
+  - get_service_detail 对不存在的单元返回 UNSUPPORTED，message 为 "Unit not found."，details.reason 为 unit_not_found
+  - 白名单之外的 reason 不出现在响应中（测试断言）
+  - 既有网关测试全部通过
+scope:
+  allow:
+    - opslens/gateway.py
+    - tests/test_gateway.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: gateway
+      run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+      timeout_sec: 300
+    - name: tools-services
+      run: python3 -m unittest discover -s tests -p "test_tools_services*.py" -v
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+      timeout_sec: 120
+limits:
+  timeout_sec: 1200
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

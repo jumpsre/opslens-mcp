@@ -1,0 +1,96 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-007
+title: 解析器：进程、服务、监听
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on:
+- INF-001
+contracts:
+- contracts/catalog.md
+- contracts/schemas/tools/list_processes.json
+- contracts/schemas/tools/list_services.json
+- contracts/schemas/tools/get_service_detail.json
+- contracts/schemas/tools/list_listeners.json
+context_files:
+- docs/spec/06-architecture.md
+description: |
+  实现 opslens/parsers/processes.py、services.py、network.py，解析 contracts/catalog.md 中 proc.*、svc.*、net.* 条目的输出。
+
+  通用要求：
+  - 每个解析函数是纯函数：输入命令的 stdout 文本（str），输出普通的 dict/list，字段名与对应的
+    contracts/schemas/tools/*.json 一致；无法解析时抛 opslens.parsers 中定义的 ParseError，不要返回猜测值。
+    ParseError 定义在你负责的任一模块中并从该模块导出（不要修改 opslens/parsers/__init__.py）。
+  - 不做 I/O，不调用子进程。对畸形输入（空串、截断的行、多余列）要么正确解析要么抛 ParseError，不得抛其他异常。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 centos7、rocky8（或 rhel9）、ubuntu2204 三种格式。
+    样例中的主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）；按你对各发行版真实输出格式的了解编写，
+    格式差异（列数、对齐、缺失字段）要真实。
+
+  processes.py：
+  - parse_ps(text, with_unit: bool)：解析 proc.list / proc.list_nounit 的输出。user、unit、comm 为定宽列（32/64/32），
+    args 为行尾剩余部分且可能含任意空格；comm 可能含空格；内核线程 args 为方括号形式；unit 为 "-" 时给 None。
+    输出 pid、ppid、user、cpu_pct、mem_pct、rss_kib、elapsed_s、comm、cmdline（原文，脱敏由上层做）、unit。
+  - parse_pid_owners(text)：解析 net.pids 的输出 → {pid: {user, unit, comm}}。
+
+  services.py：
+  - parse_list_units：兼容新旧 systemd（旧版行首可能有 "●" 标记；描述含空格）。
+  - parse_unit_files：unit → 状态（enabled、disabled、static、masked 等；新版多一列 preset，忽略）。
+  - parse_show：`systemctl show` 的 Key=Value 输出 → 契约 get_service_detail 的字段（除 exec_start 脱敏外的全部转换）：
+    MainPID=0 → None；ExecStart 从 "{ path=... ; argv[]=... ; ...}" 结构中取 argv[] 部分；
+    LimitNOFILE "infinity" → None；MemoryCurrent/TasksCurrent 为 "[not set]" 或 18446744073709551615 → None；
+    NRestarts 缺失（旧版 systemd）→ None；ActiveEnterTimestamp 转为 RFC 3339 UTC，空值 → None；
+    Environment 只返回变量名列表 environment_keys（处理带引号的赋值），绝不返回值；
+    EnvironmentFiles 取路径（去掉前缀 "-" 与括号内选项）；Requires、After 按空格拆分。
+    LoadState=not-found 时抛 ParseError 的子类 UnitNotFound。
+
+  network.py：
+  - parse_ss(text)：解析 `ss -H -lntup`。处理 IPv4、IPv6（[::]:80、[::1]:6379）、通配（*:80 是双栈套接字：address 记为 "*"、family 记为 ipv6、scope 为 all_interfaces）、带接口后缀的地址（127.0.0.53%lo:53、[fe80::1]%eth0:546）、
+    一个套接字多个进程 users:(("nginx",pid=1,fd=6),("nginx",pid=2,fd=6))（取第一个 pid，进程名相同则合并）、
+    没有 users 字段（未归属，pid/process 为 None）。
+    输出 protocol、family、address、port、scope（127.0.0.0/8 与 ::1 为 loopback；0.0.0.0、::、* 为 all_interfaces；其余 specific）、pid、process。
+    相同 (protocol, address, port) 去重。
+acceptance:
+- 三种发行版样例的解析结果通过对应契约模式的校验
+- ps：comm 含空格、args 含多个连续空格、内核线程、unit 为 '-' 均正确
+- systemctl show：environment 的值在任何返回字段中都不出现（测试用合成密钥断言）；not-found 抛 UnitNotFound
+- ss：IPv6、接口后缀、通配地址、多进程套接字、无 users 字段五种情形均有测试
+- 畸形输入只抛 ParseError
+scope:
+  allow:
+  - opslens/parsers/processes.py
+  - opslens/parsers/services.py
+  - opslens/parsers/network.py
+  - tests/test_parsers_processes.py
+  - tests/test_parsers_services.py
+  - tests/test_parsers_network.py
+  - tests/fixtures/processes/**
+  - tests/fixtures/services/**
+  - tests/fixtures/network/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-processes
+    run: python3 -m unittest discover -s tests -p "test_parsers_processes*.py" -v
+    timeout_sec: 300
+  - name: parsers-services
+    run: python3 -m unittest discover -s tests -p "test_parsers_services*.py" -v
+    timeout_sec: 300
+  - name: parsers-network
+    run: python3 -m unittest discover -s tests -p "test_parsers_network*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

@@ -1,0 +1,68 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-023
+title: 策略与网关：M2 敏感级别、错误原因白名单、取消时补写审计
+owner: codex
+type: api
+skills:
+- api-implementation
+- security-check
+- backend-testing
+risk: medium
+depends_on:
+- BE-020
+contracts:
+- contracts/errors.md
+- contracts/python-api.md
+- contracts/tools.json
+context_files:
+- docs/spec/09-api-contracts.md
+- docs/spec/11-data-persistence.md
+description: |
+  1. opslens/policy.py：tool_allowed、withhold_fields 扩展到 11 个 M2 工具，取值逐格对应 docs/spec/09-api-contracts.md
+     "敏感级别对 M2 工具的影响"（restricted 下 read_journal、read_log 不允许；read_config 隐去 content、line_count、encoding；
+     get_scheduled_tasks 隐去 content；get_process_detail 隐去 cmdline；list_containers 隐去 command）。M1 的矩阵不变。
+     工具到工具组的映射以 toolspec.TOOL_SPECS 的 group 为准，不要另存一份。
+  2. opslens/gateway.py 的 _error：原因白名单扩充为 contracts/errors.md "原因"表的全部行（错误码 + 内部原因键 → 固定消息 + 对外 reason）。
+     处理器通过 ToolError(code, reason) 传入内部键；白名单之外的 reason 不出现在响应中。为处理器定义清晰的内部键常量或直接使用对外
+     reason 字符串（unit_not_found 的现有键 "unit not found" 需保持兼容或同步修改 opslens/tools/services.py——该文件不在本任务范围，
+     因此请保持对旧键的兼容）。
+  3. 取消：调用被取消（asyncio.CancelledError）时，尽力写入审计 END，状态为 CANCELLED（仅出现在审计中，不是对外错误码），
+     然后重新抛出 CancelledError，不再把取消转换成 INTERNAL 返回。END 写入本身若失败或再次被取消，保持只有 START。
+     注意：写 END 时调用已处于取消状态，需要用不会被同一次取消打断的方式完成这一次写入（并设置较短的时限，如 2 秒）。
+     其余"从不抛异常"的约定不变。
+acceptance:
+- M1 与 M2 的敏感级别矩阵与 09 文档两张表逐格一致（测试逐格断言）
+- errors.md 原因表每一行都有测试：正确的固定消息与 details.reason；未知 reason 不外泄
+- 被取消的调用在审计中有 START 与状态为 CANCELLED 的 END，且 CancelledError 向上传播
+- 既有网关与工具测试全部通过
+scope:
+  allow:
+  - opslens/policy.py
+  - opslens/gateway.py
+  - tests/test_policy.py
+  - tests/test_gateway.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: policy
+    run: python3 -m unittest discover -s tests -p "test_policy*.py" -v
+    timeout_sec: 300
+  - name: gateway
+    run: python3 -m unittest discover -s tests -p "test_gateway*.py" -v
+    timeout_sec: 300
+  - name: tools
+    run: python3 -m unittest discover -s tests -p "test_tools_*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

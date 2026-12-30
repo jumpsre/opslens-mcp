@@ -1,0 +1,45 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-058
+title: 按调用方授权与敏感级别下限：opslens.policy（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [BE-055]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  按 contracts/python-api.md 的 opslens.policy（按调用方授权）一节实现 host_in_scope、effective_sensitivity，
+  并给 authorize 增加可选参数 principal（为 None 时行为与现在完全相同）。
+  另给 RateLimiter.allow 增加可选参数 limit: int | None = None（为 None 时用构造时的上限），以支持按调用方的 calls_per_minute。
+  严格程度：standard < restricted < metadata_only。hosts 与 select 都为空时没有任何主机。select 的匹配是"任一选择器的全部键值相等"。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - host_in_scope：点名、"*"、单选择器、多选择器、多键选择器、标签缺失、空范围各有用例
+  - effective_sensitivity 的 3×3 组合逐格断言
+  - authorize：范围外主机、工具组不在调用方上限内、两者都满足三种情形；principal=None 的既有用例不改动仍通过
+scope:
+  allow:
+    - opslens/policy.py
+    - tests/test_policy.py
+    - tests/test_policy_principals.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: policy
+      run: python3 -m unittest discover -s tests -p "test_policy*.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

@@ -1,0 +1,78 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-024
+title: 解析器：文件元数据、目录、cron、定时器
+owner: codex
+type: backend
+skills:
+- backend-development
+- backend-testing
+risk: low
+depends_on:
+- BE-019
+contracts:
+- contracts/catalog.md
+- contracts/schemas/tools/read_config.json
+- contracts/schemas/tools/list_directory.json
+- contracts/schemas/tools/get_scheduled_tasks.json
+context_files: []
+description: |
+  实现 opslens/parsers/files.py 与 opslens/parsers/schedule.py，解析 contracts/catalog.md M2 命令表中 file.stat、dir.list、cron.files、
+  cron.users_sudo、timer.units、timer.list 的输出。
+
+  通用要求（与 M1 的解析器一致）：
+  - 纯函数：输入命令 stdout 文本，输出普通 dict/list，字段名与对应 contracts/schemas/tools/*.json 一致。不做 I/O。
+  - 无法解析时只抛包级的 opslens.parsers.ParseError（from . import ParseError）；对空串、截断行、多余列等畸形输入不得抛其他异常。
+  - 列表类解析对个别畸形行采取"跳过并计数"而不是整体失败：返回 (结果, 跳过行数)，一行都解析不出且输入非空时才抛 ParseError。
+    M1 的教训：真实主机上总有个别行不符合预期，整体失败会让工具完全不可用。
+  - 样例放在 tests/fixtures/<域>/，文件名 <发行版>-<命令>.txt，至少覆盖 centos7、rocky8（或 rhel9）、ubuntu2204 三种格式；
+    主机名、地址、用户名使用文档保留值（192.0.2.0/24、example.internal）。格式差异要真实。
+  - 测试用 contracts/validate.py 的 validate 对解析结果做模式校验。
+
+  files.py：
+  - parse_stat：`stat -c %F:%s:%a:%U:%G:%Y` 的一行 → {type: file|directory|symlink|other, size_bytes, mode（3 或 4 位八进制字符串，如 "0644"）,
+    owner, group, mtime（RFC 3339 UTC，以 Z 结尾）}。%F 的取值如 "regular file"、"regular empty file"、"directory"、"symbolic link"。
+  - parse_dir_list：dir.list 的制表符分隔输出（%y 类型字母 f/d/l 及其他、大小、权限、属主、属组、%T@ 浮点时间戳、文件名、链接目标）
+    → (entries, 跳过数)。链接目标为空时为 None；文件名含制表符的行因列数不符而跳过。
+  schedule.py：
+  - parse_cron_files：find 输出的路径列表 → {"cron_d": [符合 ^/etc/cron\.d/[A-Za-z0-9_.-]{1,100}$ 的路径], "periodic": {hourly, daily, weekly, monthly: [文件名]}}，
+    不符合模式的 cron.d 路径丢弃并计入跳过数；.placeholder 之类的隐藏文件不计入 periodic。
+  - parse_user_crontabs：路径列表 → 用户名列表（RHEL 为 /var/spool/cron/<user>，Debian 为 /var/spool/cron/crontabs/<user>），排序去重。
+  - parse_timer_units：与 M1 的 parse_list_units 同格式但单元为 .timer → [{timer, active_state, description}]（可复用 services 中的逻辑）。
+  - parse_timer_list：每行取最后两个词 (定时器, 被激活的单元)；行中被激活单元缺失或为 "n/a"、"-" 时为 None → {timer: activates}。
+  - merge_timers(units, activates) → 契约中的 timers 列表。
+acceptance:
+- 三种发行版样例的解析结果通过对应契约模式
+- stat 的各种 %F 取值、4 位权限、空文件均正确；时间转换为 UTC
+- 目录列表：符号链接、文件名含空格、文件名含制表符（跳过）、空目录
+- RHEL 与 Debian 两种 crontab 路径布局
+- 畸形输入只抛包级 ParseError
+scope:
+  allow:
+  - opslens/parsers/files.py
+  - opslens/parsers/schedule.py
+  - tests/test_parsers_files.py
+  - tests/test_parsers_schedule.py
+  - tests/fixtures/files/**
+  - tests/fixtures/schedule/**
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: parsers-files
+    run: python3 -m unittest discover -s tests -p "test_parsers_files*.py" -v
+    timeout_sec: 300
+  - name: parsers-schedule
+    run: python3 -m unittest discover -s tests -p "test_parsers_schedule*.py" -v
+    timeout_sec: 300
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

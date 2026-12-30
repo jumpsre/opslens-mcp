@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "address": {"type": "string", "pattern": "^[0-9A-Fa-f:.]{2,45}$"},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "user": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
+    "identity_file": {"type": "string", "pattern": "^(/|~/)"},
+    "known_hosts": {"type": "string", "pattern": "^(/|~/)"},
+    "sudo": {"type": "boolean"},
+    "sensitivity": {"enum": ["standard", "restricted", "metadata_only"]},
+    "tool_groups": {
+      "type": "array",
+      "items": {"enum": ["inventory", "resources", "processes", "services", "network", "files", "logs", "runtime", "cluster", "security"]}
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$"}
+    },
+    "read_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^/[^\\x00]{0,255}$"}},
+    "log_paths": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^/[^\\x00]{0,255}$"}}
+  }
+}

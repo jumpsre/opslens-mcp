@@ -1,0 +1,57 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-022
+title: 文本脱敏规则扩充
+owner: codex
+type: security
+skills:
+- security-check
+- backend-testing
+risk: medium
+depends_on: []
+contracts:
+- contracts/python-api.md
+context_files:
+- docs/spec/12-security.md
+description: |
+  按 contracts/python-api.md "0.3.0 新增"的 `opslens.redact（文本规则扩充）`扩展 opslens/redact.py。逐条实现该节列出的规则：
+  空格分隔的"键 值"行、XML 元素与属性对、YAML 多行与块标量、以 key 结尾的规范化键名（值为 / 开头的路径时不遮盖）、
+  任意程序的 --user/-u user:pass、独立出现的令牌形态。
+
+  约束：
+  - 现有行为与全部现有测试保持不变；幂等；不输出原值的任何派生信息；异常向上抛出。
+  - 误伤控制：普通句子（"password is required"、"the key to success"）、nginx 的 `ssl_certificate_key /etc/nginx/x.key;`、
+    `--keyfile=/path`、`primary key (id)`（SQL 文本）不应被遮盖或有断言固定其行为。
+  - 性能：避免灾难性回溯。测试中包含 1 MiB 的病态输入（例如一百万个连续的 "a=" 或很长的无换行行）。
+    修订（审核后）：不要用紧的墙上时间门槛——验证机在并行任务负载下，原先的 1 秒断言测到 1.76 秒而失败，实现本身没有问题
+    （空闲时 0.25–0.6 秒）。把 test_mebibyte_runtime 的耗时上限放宽为每个输入 10 秒，它只用来拦截灾难性回溯（那会是分钟级）。
+    不要为此改动 opslens/redact.py 的脱敏逻辑。
+  - 测试用的"密钥"继续使用含 EXAMPLE 字样的合成值并沿用现有的字符串构造方式，以通过仓库的密钥扫描；
+    令牌形态的测试值在运行时拼接而成，不在源码中出现完整字面量。
+acceptance:
+- python-api.md 该节每条规则都有正例测试，输出不含原值且保留键名与结构
+- 列出的四类误伤场景有反例测试
+- 1 MiB 病态输入在限定时间内完成
+- 幂等性对新规则同样成立；现有测试全部通过
+scope:
+  allow:
+  - opslens/redact.py
+  - tests/test_redact.py
+  deny:
+  - contracts/**
+  - docs/spec/**
+verify:
+  commands:
+  - name: compile
+    run: python3 -m compileall -q opslens tests
+    timeout_sec: 120
+  - name: redact
+    run: python3 -m unittest discover -s tests -p "test_redact*.py" -v
+    timeout_sec: 600
+  - name: baseline
+    run: python3 -m unittest discover -s tests -p "test_baseline.py" -v
+    timeout_sec: 300
+limits:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

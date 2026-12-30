@@ -1,0 +1,50 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-057
+title: 审计库表结构版本 2：source 列与 auth_event 表（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: []
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  按 docs/spec/11-data-persistence.md 与 contracts/python-api.md 的 opslens.audit 一节：
+  - audit_event 增加可空列 source；AuditStore.start 增加可选参数 source=None；list_events 的每行带 source。
+  - 新表 auth_event（seq、ts、source、reason、count）；record_auth_failure(source, reason) 与 list_auth_events(since=None, limit=10000)。
+    限量规则在 AuditStore 内实现：同一 (source, reason) 60 秒内只写一条，其间的失败累加并入下一条的 count（时钟用构造时注入的 clock）。
+    reason 只接受 missing、invalid、expired、blocked，其他值抛 ValueError。内存中的计数表同样要有上限（10000 个键）。
+  - 打开版本 1 的库时原地升级到版本 2，保留既有数据；新建的库直接是版本 2；purge 同时清理过期的 auth_event。
+  tests/test_audit.py 中有几处写死版本 1 的预期（audit_event 的列清单、schema_meta 为 1、把 2 当作未来版本），
+  请把它们同步到版本 2（未来版本用例改用 3），不要改动其他断言。
+  请用一个真实的版本 1 库文件做升级测试（在测试里用旧的建表语句创建，写入几行，再用 AuditStore 打开并验证）。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - 版本 1 升级后既有行保留、source 为 NULL、schema_meta 为 2；重复打开不重复升级
+  - 限量规则：60 秒内 100 次失败只产生一行，下一条的 count 含累计值
+  - 既有 test_audit 用例通过；其中写死表结构版本 1 的预期（列清单、schema_meta 的值、"未来版本"用例所用的版本号）同步到版本 2，其余断言不改
+scope:
+  allow:
+    - opslens/audit.py
+    - tests/test_audit.py
+    - tests/test_audit_v2.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: audit
+      run: python3 -m unittest discover -s tests -p "test_audit*.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

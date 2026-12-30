@@ -1,0 +1,23 @@
+# ccx project configuration. Schema: config.schema.json
+version: 1
+tasks_dir: tasks
+integration_branch: ccx/integration
+protected_branches: [main, master]
+task_branch_prefix: ccx/task/
+worktree_dir: .ccx/worktrees
+max_parallel: 2
+codex:
+  binary: codex
+  sandbox: workspace-write     # read-only | workspace-write ; danger-full-access is rejected
+  approval_policy: never       # commands needing escalation fail instead of bypassing the sandbox
+  model: null                  # e.g. a specific model id; null = Codex default
+  profile: null                # optional $CODEX_HOME/<name>.config.toml layer
+  extra_args: []               # sandbox / approval overrides here are rejected
+defaults:
+  timeout_sec: 1800
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+  verify_timeout_sec: 900
+scope:
+  global_deny: []              # additive: built-in denies (.env*, keys, .git/**, AGENTS.md ...) always apply
+  max_file_bytes: 5000000

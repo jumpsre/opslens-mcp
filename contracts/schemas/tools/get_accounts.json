@@ -1,0 +1,117 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "password_status_available",
+    "password_empty_source",
+    "total_count",
+    "accounts",
+    "uid0_accounts",
+    "privileged_groups"
+  ],
+  "properties": {
+    "password_status_available": {
+      "type": "boolean"
+    },
+    "password_empty_source": {
+      "enum": [
+        "lslogins",
+        "passwd",
+        null
+      ]
+    },
+    "total_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "accounts": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user",
+          "uid",
+          "gid",
+          "home",
+          "shell",
+          "can_login",
+          "system",
+          "password_empty",
+          "password_locked",
+          "password_last_change",
+          "password_max_days"
+        ],
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gid": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "home": {
+            "type": "string"
+          },
+          "shell": {
+            "type": "string"
+          },
+          "can_login": {
+            "type": "boolean"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "password_empty": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "password_locked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "password_last_change": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "password_max_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "uid0_accounts": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string"
+      }
+    },
+    "privileged_groups": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 500,
+        "items": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

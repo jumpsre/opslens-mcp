@@ -1,0 +1,39 @@
+# ccx task card. Schema: task-card.schema.json
+id: FE-031
+title: 部署材料：systemd 单元与 HTTP 模式部署手册
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-060]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  deploy/systemd/opslens.service（专用用户、加固项）；docs/deploy-http.md（安装、证书、令牌发放与吊销、授权评审、升级与回滚、
+  authorized_keys 的 from= 限制、排障）；docs/onboarding.md 增加 from= 说明；tests/test_deploy.py 对单元文件做静态检查。
+acceptance:
+  - 文档相对链接有效；单元文件通过 systemd-analyze verify（可用时）
+scope:
+  allow:
+    - deploy/**
+    - docs/deploy-http.md
+    - docs/onboarding.md
+    - tests/test_deploy.py
+    - tests/test_docs.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: deploy
+      run: python3 -m unittest discover -s tests -p "test_deploy.py"
+      timeout_sec: 300
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

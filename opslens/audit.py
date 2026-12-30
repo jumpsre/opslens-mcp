@@ -7,17 +7,20 @@ import sqlite3
 import stat
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-_VERSION = 1
+_VERSION = 2
+_AUTH_KEY_LIMIT = 10000
+_AUTH_WINDOW = 60
 _DAY = 86400
 _COMMAND_FIELDS = {"name", "entry", "sudo", "exit_code", "duration_ms", "bytes_out"}
 _SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL);
-INSERT INTO schema_meta(version) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM schema_meta);
+INSERT INTO schema_meta(version) SELECT 2 WHERE NOT EXISTS (SELECT 1 FROM schema_meta);
 
 CREATE TABLE IF NOT EXISTS audit_event (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -34,6 +37,7 @@ CREATE TABLE IF NOT EXISTS audit_event (
     bytes_out INTEGER,
     redactions INTEGER,
     config_digest TEXT NOT NULL,
+    source TEXT,
     CHECK ((phase = 'START') = (status IS NULL))
 );
 -- Locate the START for finish and prevent duplicate phases.
@@ -42,6 +46,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS audit_request_phase ON audit_event(request_id,
 CREATE INDEX IF NOT EXISTS audit_time ON audit_event(ts);
 -- Host-filtered CLI listings use the same time ordering.
 CREATE INDEX IF NOT EXISTS audit_host ON audit_event(host_id, ts);
+
+CREATE TABLE IF NOT EXISTS auth_event (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    source TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('missing', 'invalid', 'expired', 'blocked')),
+    count INTEGER NOT NULL CHECK (count > 0)
+);
+CREATE INDEX IF NOT EXISTS auth_time ON auth_event(ts);
+CREATE INDEX IF NOT EXISTS auth_source_reason_time ON auth_event(source, reason, ts);
 
 CREATE TABLE IF NOT EXISTS evidence (
     evidence_id TEXT PRIMARY KEY NOT NULL,
@@ -90,6 +104,7 @@ def _open(path: str) -> sqlite3.Connection:
     try:
         # SQLite date functions round fractional seconds to milliseconds.
         db.create_function("iso_timestamp", 1, _timestamp, deterministic=True)
+        # Reject newer databases before changing their journal mode or touching their tables.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").fetchone():
             version = db.execute("SELECT max(version) FROM schema_meta").fetchone()[0]
             if version is not None and version > _VERSION:
@@ -97,7 +112,14 @@ def _open(path: str) -> sqlite3.Connection:
         if path != ":memory:" and db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
             raise sqlite3.OperationalError("Cannot enable WAL")
         with db:
+            # BEGIN IMMEDIATE in the script serializes the version check and migration.
             db.executescript(_SCHEMA)
+            version = db.execute("SELECT max(version) FROM schema_meta").fetchone()[0]
+            if version == 1:
+                db.execute("ALTER TABLE audit_event ADD COLUMN source TEXT")
+                db.execute("UPDATE schema_meta SET version = 2")
+            elif version != _VERSION:
+                raise RuntimeError("Unsupported audit schema version")
     except BaseException:
         db.close()
         raise
@@ -112,11 +134,13 @@ class AuditStore:
         self._retention = audit_retention_days * _DAY
         self._clock = clock
         self._lock = threading.Lock()
+        self._auth_counts: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
         self._path = ":memory:" if os.fspath(path) == ":memory:" else os.path.abspath(path)
         self._db = _open(self._path)
 
     def start(self, request_id: str, subject: str, tool: str | None, host_id: str | None,
-              arguments: Mapping[str, Any] | None, config_digest: str) -> None:
+              arguments: Mapping[str, Any] | None, config_digest: str,
+              source: str | None = None) -> None:
         """Use None for unknown tools, unauthorized hosts and invalid arguments."""
         args = None if arguments is None else _json(dict(arguments))
         with self._lock, self._db:
@@ -130,9 +154,9 @@ class AuditStore:
                     raise sqlite3.OperationalError("Audit database is not writable")
             self._db.execute(
                 """INSERT INTO audit_event
-                   (request_id, phase, ts, subject, tool, host_id, arguments, config_digest)
-                   VALUES (?, 'START', ?, ?, ?, ?, ?, ?)""",
-                (request_id, self._clock(), subject, tool, host_id, args, config_digest),
+                   (request_id, phase, ts, subject, tool, host_id, arguments, config_digest, source)
+                   VALUES (?, 'START', ?, ?, ?, ?, ?, ?, ?)""",
+                (request_id, self._clock(), subject, tool, host_id, args, config_digest, source),
             )
 
     def finish(self, request_id: str, status: str, commands: Sequence[Mapping[str, Any]],
@@ -142,9 +166,9 @@ class AuditStore:
         with self._lock, self._db:
             cursor = self._db.execute(
                 """INSERT INTO audit_event
-                   (request_id, phase, ts, subject, tool, host_id, arguments, config_digest,
+                   (request_id, phase, ts, subject, tool, host_id, arguments, config_digest, source,
                     status, commands, duration_ms, bytes_out, redactions)
-                   SELECT request_id, 'END', ?, subject, tool, host_id, arguments, config_digest,
+                   SELECT request_id, 'END', ?, subject, tool, host_id, arguments, config_digest, source,
                           ?, ?, ?, ?, ?
                    FROM audit_event WHERE request_id = ? AND phase = 'START'""",
                 (self._clock(), status, metadata, duration_ms, bytes_out, redactions, request_id),
@@ -198,12 +222,45 @@ class AuditStore:
 
     def list_events(self, since: float | str | None = None, host_id: str | None = None,
                     limit: int = 1000) -> list[dict[str, Any]]:
+        return self._list_events("SELECT * FROM audit_event WHERE 1", since, limit, host_id)
+
+    def record_auth_failure(self, source: str, reason: str) -> None:
+        if reason not in ("missing", "invalid", "expired", "blocked"):
+            raise ValueError("Invalid authentication failure reason")
+        key = (source, reason)
+        with self._lock:
+            now = self._clock()
+            last, pending = self._auth_counts.get(key, (None, 0))
+            pending += 1
+            if last is None or now - last >= _AUTH_WINDOW:
+                # Recheck under the SQLite write lock after eviction, reopen or another writer.
+                with self._db:
+                    self._db.execute("BEGIN IMMEDIATE")
+                    last = self._db.execute(
+                        "SELECT max(ts) FROM auth_event WHERE source = ? AND reason = ?", key
+                    ).fetchone()[0]
+                    if last is None or now - last >= _AUTH_WINDOW:
+                        self._db.execute(
+                            "INSERT INTO auth_event(ts, source, reason, count) VALUES (?, ?, ?, ?)",
+                            (now, source, reason, pending),
+                        )
+                        last, pending = now, 0
+            self._auth_counts[key] = (last, pending)
+            self._auth_counts.move_to_end(key)
+            if len(self._auth_counts) > _AUTH_KEY_LIMIT:
+                self._auth_counts.popitem(last=False)
+
+    def list_auth_events(self, since: float | str | None = None,
+                         limit: int = 10000) -> list[dict[str, Any]]:
+        return self._list_events("SELECT * FROM auth_event WHERE 1", since, limit)
+
+    def _list_events(self, query: str, since: float | str | None, limit: int,
+                     host_id: str | None = None) -> list[dict[str, Any]]:
         """Return the latest matching rows in chronological order, including since."""
-        if limit < 0:
+        if type(limit) is not int or limit < 0:
             raise ValueError("Invalid event limit")
         if isinstance(since, str):
             since = _timestamp(since)
-        query = "SELECT * FROM audit_event WHERE 1"
         params: list[Any] = []
         if since is not None:
             query += " AND ts >= ?"
@@ -220,6 +277,7 @@ class AuditStore:
         with self._lock, self._db:
             self._db.execute("DELETE FROM evidence WHERE expires_at <= ?", (now,))
             self._db.execute("DELETE FROM audit_event WHERE ts < ?", (now - self._retention,))
+            self._db.execute("DELETE FROM auth_event WHERE ts < ?", (now - self._retention,))
 
     def close(self) -> None:
         with self._lock:

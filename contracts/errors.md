@@ -1,6 +1,6 @@
 # 错误码与缺口码
 
-契约版本 0.4.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
+契约版本 0.5.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
 
 ## 两种结果
 - **失败**：整个调用没有可用数据，返回 `{"request_id", "error": {"code", "message", "details"?}}`。
@@ -60,3 +60,21 @@
 | `WITHHELD_BY_POLICY` | 因主机敏感级别而不返回的字段（如 `restricted` 主机的 `cmdline`） |
 
 `gaps[].field` 可选，指向受影响的字段，例如 `listeners[].pid`。只要 `gaps` 非空，`partial` 必须为 `true`；反之亦然。
+
+## HTTP 层（0.5.0，仅 `opslens serve-http`）
+工具调用的结果与错误码同上，不因传输方式改变，包在 MCP 应答里返回（HTTP 状态 200）。下表是到达网关**之前**由 HTTP 层给出的应答，应答体是固定的 JSON，不含任何主机或配置信息。
+
+| 情形 | 状态 | 应答头 | 应答体 |
+|---|---|---|---|
+| 缺少或格式不对的 `Authorization: Bearer` 头；令牌不匹配、已过期、所属调用方已从配置移除 | 401 | `WWW-Authenticate: Bearer` | `{"error": "unauthorized"}` |
+| 来源地址因连续认证失败被临时封禁（期间即使令牌正确也拒绝） | 429 | `Retry-After: <秒>` | `{"error": "blocked"}` |
+| `Host` 头不在允许清单内；带 `Origin` 头而其主机不在允许清单内 | 421 | — | `{"error": "misdirected"}` |
+| 请求体超过 `server.max_request_bytes` | 413 | — | `{"error": "too_large"}` |
+| `/mcp` 上 POST 以外的方法 | 405 | `Allow: POST` | `{"error": "method_not_allowed"}` |
+| 其他路径（`/healthz` 除外） | 404 | — | `{"error": "not_found"}` |
+
+规则：
+- 401 不区分"令牌不存在""已过期""已吊销"。
+- 认证先于一切处理：未通过认证的请求不解析 MCP 消息体，不进入网关，不执行任何远程命令，不计入调用方限速。
+- `RATE_LIMITED`（调用方超过每分钟调用上限）仍是工具级错误，HTTP 状态 200。
+- `GET /healthz` 无需认证，应答 200 与 `{"status": "ok"}`，不含版本、主机数等任何信息。

@@ -31,6 +31,8 @@ SQLite 写入通过 `asyncio.to_thread` 或等价方式执行，不阻塞事件�
 | `redactions` | INTEGER | 是 | | | `redactions` |
 | `config_digest` | TEXT | 否 | | 配置文件 sha256 | — |
 
+| `source` | TEXT | 是 | | 表结构版本 2 新增。HTTP 模式下为来源地址；stdio 模式为 `NULL` | — |
+
 不记录：命令的 stdout/stderr、未通过校验的参数原文、任何密钥。
 
 ### evidence
@@ -47,10 +49,23 @@ SQLite 写入通过 `asyncio.to_thread` 或等价方式执行，不阻塞事件�
 | `sha256` | TEXT | 否 | | `payload` 的摘要 | — |
 | `expires_at` | REAL | 否 | | 写入时间 + 保留期 | — |
 
+### auth_event（表结构版本 2，仅 HTTP 模式写入）
+认证失败记录。只追加。
+
+| 字段 | 类型 | 可空 | 说明 |
+|---|---|---|---|
+| `seq` | INTEGER | 否 | 主键，自增 |
+| `ts` | REAL | 否 | Unix 时间；索引 |
+| `source` | TEXT | 否 | 来源地址 |
+| `reason` | TEXT | 否 | `missing`、`invalid`、`expired`、`blocked` 之一 |
+| `count` | INTEGER | 否 | 本条代表的失败次数 |
+
+限量规则：同一 `(source, reason)` 在 60 秒内只写一条；这 60 秒内后续的失败累加到内存计数，并入下一条记录的 `count`。因此大量失败请求不会撑大审计库。不记录令牌、请求头或任何请求内容。
+
 ### schema_meta
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `version` | INTEGER | 当前表结构版本，首版为 1 |
+| `version` | INTEGER | 当前表结构版本，首版为 1；契约 0.5.0 起为 2（原地升级，保留数据） |
 
 ## 关系图
 ```mermaid

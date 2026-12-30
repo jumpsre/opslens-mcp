@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.4.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.5.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -300,3 +300,128 @@ def control_dir(config: Config) -> Path
 ### `opslens.cli`（`check-host`）
 - `sudo-rules`：配置启用 sudo 而账户没有任何免密规则时，提示把该主机设为 `sudo = false`。
 - `log-groups`：`systemd-journal` 或 `adm` 任一存在即视为可读 journal。
+
+## 0.5.0 新增（M4：HTTP 服务形态）
+
+stdio 模式（`opslens serve`）行为不变：主体是本机系统用户，不使用 `[server]` 与 `[principals.*]`，可访问配置中的全部主机。以下内容只在 `opslens serve-http` 下生效。目标机侧无变化：不新增命令，不新增 sudo 规则。
+
+### `opslens.config`
+```python
+@dataclass(frozen=True)
+class ServerConfig:
+    host: str                   # listen 的地址部分（IP 字面量，已经 ipaddress 校验）
+    port: int
+    tls_cert: str | None        # 已展开的绝对路径
+    tls_key: str | None
+    behind_proxy: bool          # 默认 False
+    allowed_hosts: tuple[str, ...]
+    max_request_bytes: int      # 默认 262144
+    auth_fail_limit: int        # 默认 10
+    auth_fail_window_s: int     # 默认 60
+    auth_block_s: int           # 默认 300
+
+@dataclass(frozen=True)
+class Principal:
+    name: str                   # 配置表名，须匹配 ^[a-z][a-z0-9_.-]{0,63}$
+    digest: str                 # 令牌的 sha256（十六进制小写）。键名不叫 token_*：仓库的密钥扫描会把这类赋值当作密钥
+    expires: datetime.date | None
+    hosts: tuple[str, ...]      # 主机名，或单独的 "*" 表示全部
+    select: tuple[Mapping[str, str], ...]
+    tool_groups: tuple[str, ...] | None     # None 表示不设上限
+    min_sensitivity: str        # 默认 standard
+    calls_per_minute: int | None            # None 表示用 limits.calls_per_minute
+
+class Config:                   # 新增两个字段
+    server: ServerConfig | None = None
+    principals: Mapping[str, Principal] = {}   # 实现用 field(default_factory=dict) 或等价的不可变空映射
+```
+两个新字段排在既有字段之后并带默认值，既有的按位置构造 `Config(...)` 的代码（含测试）不受影响。
+`load` 的新增校验（不合法抛 `ConfigError`）：
+- `hosts` 中的主机名必须存在于 `[hosts.*]`；`"*"` 只能单独出现。
+- 两个调用方的 `digest` 不得相同。
+- `expires` 是合法日期。
+- `listen` 的地址是 IP 字面量；端口 1–65535。
+- `behind_proxy = false` 时必须同时给出 `tls_cert` 与 `tls_key`；`behind_proxy = true` 时 `listen` 的地址必须是回环地址，且不得给出 TLS 文件。
+- 只要配置了任何调用方，配置文件就不得允许组或其他用户**写入**（沿用既有检查）；令牌摘要不是秘密，但被改写等于换令牌。
+
+`load` 不读取 TLS 文件；它们的存在与权限由 `serve-http` 启动时检查（私钥文件不得被组或其他用户读取）。
+
+### `opslens.auth`（新模块，只用标准库）
+```python
+def new_token() -> str                      # "olt_" + 43 个 base64url 字符（32 字节随机数，secrets）
+def token_digest(token: str) -> str         # 对令牌的 UTF-8 字节取 sha256，十六进制小写
+
+@dataclass(frozen=True)
+class AuthResult:
+    principal: str | None       # 通过时为调用方名称
+    reason: str | None          # 未通过时为 "missing" | "invalid" | "expired" | "blocked"
+    retry_after_s: int          # 仅 blocked 时非 0
+
+class Authenticator:
+    def __init__(self, config: Config, clock: Callable[[], float] = time.time,
+                 monotonic: Callable[[], float] = time.monotonic): ...
+    def authenticate(self, token: str | None, source: str) -> AuthResult: ...
+```
+- 令牌校验：计算摘要后与**每个**调用方的摘要用 `hmac.compare_digest` 比较，不提前返回。不匹配的令牌不记录、不回显。
+- 过期：`expires` 当天（按本地日期）仍有效，次日起为 `expired`。
+- 封禁：同一 `source` 在 `auth_fail_window_s` 内的失败（`missing`、`invalid`、`expired`）达到 `auth_fail_limit` 次后，该来源在 `auth_block_s` 内一律返回 `blocked`，包括令牌正确的请求；成功的认证不清零计数。封禁期间的请求不延长封禁。
+- 来源表有上限（10000 个来源，超出时淘汰最久未出现的），防止被用来耗尽内存。
+- 对外应答见 `contracts/errors.md`"HTTP 层"。
+
+### `opslens.policy`（按调用方授权）
+```python
+def host_in_scope(host: HostConfig, principal: Principal) -> bool
+def effective_sensitivity(host: HostConfig, principal: Principal | None) -> str
+def authorize(config: Config, host_id: str, tool_group: str,
+              principal: Principal | None = None) -> HostConfig | None
+```
+- `host_in_scope`：`hosts` 含 `"*"` 或含该主机名；或 `select` 中**任一**选择器的**全部**键值都与主机标签相等。`hosts` 与 `select` 都为空则没有任何主机（默认拒绝）。
+- `effective_sensitivity`：主机的 `sensitivity` 与调用方的 `min_sensitivity` 中更严格的一个（严格程度 `standard` < `restricted` < `metadata_only`）。`principal` 为 `None` 时即主机自身的级别。
+- `authorize`：既有判定之外，`principal` 不为 `None` 时还要求主机在范围内、且工具组在调用方的 `tool_groups` 内（未设上限则不限）。任一不满足都返回 `None`，由网关统一转为 `DENIED`，与主机不存在不可区分。
+- `tool_allowed`、`withhold_fields`、路径策略对内容的限制一律按 `effective_sensitivity` 计算。
+
+### `opslens.gateway`
+```python
+class Gateway:
+    async def call(self, subject: str, tool: str, arguments: Mapping[str, Any], *,
+                   principal: str | None = None, source: str | None = None) -> dict: ...
+    def authenticate(self, token: str | None, source: str) -> AuthResult: ...
+    def visible_tools(self, principal: str | None) -> tuple[str, ...]: ...
+```
+- `principal` 为 `None`：stdio 语义，与 0.4.2 完全相同。
+- `principal` 不为 `None`：必须是配置中的调用方，否则 `DENIED`。授权按上节；`list_hosts` 只返回范围内的主机，其中 `sensitivity` 为生效级别，`tool_groups` 为主机与调用方上限的交集。
+- 限速按调用方计：键为调用方名称，上限取其 `calls_per_minute`，未设则取 `limits.calls_per_minute`。
+- 审计：`subject` 记调用方名称（HTTP 层传入的 `subject` 必须等于 `principal`），`source` 记来源地址。
+- `authenticate`：调用 `Authenticator` 并把失败写入审计的 `auth_event`（规则见 `docs/spec/11-data-persistence.md`）；审计写入失败不改变认证结果，但 `serve-http` 在审计库不可用时启动失败。
+- `visible_tools`：调用方的 `tool_groups` 上限内的工具名（未设上限或 `principal` 为 `None` 时为全部），供 HTTP 层过滤工具列表。它只影响列表展示，授权仍在 `call` 中判定。
+- 证据：`opslens evidence` 子命令不变；证据不按调用方隔离（只有能登录运维节点的管理员可用 CLI）。
+
+### `opslens.audit`
+- 表结构版本升为 2：`audit_event` 增加可空列 `source`；新增表 `auth_event`。打开版本 1 的库时原地升级（`ALTER TABLE … ADD COLUMN`、建新表、更新 `schema_meta`），既有数据保留。
+- `AuditStore.start(...)` 增加可选参数 `source: str | None = None`。
+- `AuditStore.record_auth_failure(source: str, reason: str) -> None`；`AuditStore.list_auth_events(since=None, limit=10000) -> list[dict]`。
+- `auth_event` 随 `audit_retention_days` 清理。
+
+### `opslens.server_http`（Claude 实现；唯一可导入 `starlette`、`uvicorn` 的模块，并可导入 `mcp`）
+```python
+def run(config: Config) -> None      # 阻塞运行 HTTPS 服务，收到 SIGTERM/SIGINT 后收尾退出
+```
+- 端点：`POST /mcp`（MCP Streamable HTTP，无状态，JSON 应答）与 `GET /healthz`。其余见 `contracts/errors.md`"HTTP 层"。
+- 认证：取 `Authorization: Bearer <令牌>`，交 `Gateway.authenticate`。通过后以调用方名称作为 `subject` 与 `principal` 调用 `Gateway.call`。
+- 来源地址：`behind_proxy = false` 时取 TCP 对端地址；`behind_proxy = true` 时取 `X-Forwarded-For` 最右一项（由反向代理追加），缺失或不是 IP 字面量时取对端地址。
+- TLS：最低 TLS 1.2；`behind_proxy = true` 时明文监听回环地址。
+- `Host` 头允许清单：`listen` 的 `地址:端口`，加 `server.allowed_hosts`。
+- 工具列表按 `Gateway.visible_tools` 过滤；工具结果不做改写。
+- 取消、关停时的审计收尾要求与 `opslens.server` 相同。
+- 不记录请求头与请求体；访问日志只含时间、来源、方法、路径、状态码、调用方名称。
+
+### `opslens.cli`
+| 命令 | 行为 | 退出码 |
+|---|---|---|
+| `opslens serve-http [--config PATH]` | 启动 HTTP 服务。启动检查：存在 `[server]`；至少一个调用方；TLS 文件存在且私钥不被组或其他用户读取（`behind_proxy` 时跳过）；审计库可写；套接字目录可用 | 配置或启动检查失败为 2 |
+| `opslens token new` | 生成一个新令牌，打印令牌（仅此一次）和可粘贴进配置的 `digest = "…"` 一行。不读写任何文件 | 0 |
+| `opslens principal list [--config PATH] [--json]` | 列出调用方：名称、到期日、是否已过期、范围内主机数、工具组上限、敏感级别下限。不输出摘要 | 0 |
+| `opslens principal show NAME [--config PATH] [--json]` | 列出该调用方范围内的每台主机及其生效的敏感级别与工具组，供授权评审 | 找到 0；不存在 1 |
+| `opslens audit --auth [--since ISO8601] [--json]` | 列出认证失败记录 | 0 |
+
+`opslens audit` 的输出增加 `source` 列。吊销令牌 = 从配置中删除该调用方（或换一个新摘要）并重启服务；计划草案中的 `token list` / `token revoke` 由 `principal list` 和"改配置后重启"取代，CLI 不改写配置文件。

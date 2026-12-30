@@ -1,0 +1,57 @@
+# OpsLens configuration for the HTTP service mode (`opslens serve-http`) on an operations node.
+# The file holds token digests, not tokens. Generate a token with `opslens token new`; it is shown once.
+# Changes take effect after restarting the service.
+
+[opslens]
+state_dir = "/var/lib/opslens"
+
+[limits]
+calls_per_minute = 120           # default per principal
+global_concurrency = 5
+
+[server]
+listen = "10.20.0.5:8443"        # IP literal and port; never a wildcard by accident
+tls_cert = "/etc/opslens/tls/server.crt"
+tls_key = "/etc/opslens/tls/server.key"     # must not be readable by group or others
+allowed_hosts = ["opslens.ops.example:8443"]  # accepted Host headers besides the listen address
+max_request_bytes = 262144
+auth_fail_limit = 10             # failed authentications from one source address ...
+auth_fail_window_s = 60          # ... within this window ...
+auth_block_s = 300               # ... block that source for this long
+
+[defaults]
+user = "opslens-ro"
+identity_file = "/var/lib/opslens/keys/opslens_ro_ed25519"
+known_hosts = "/etc/opslens/known_hosts"
+sudo = true
+tool_groups = ["inventory", "resources", "processes", "services", "network", "files", "logs", "security"]
+
+[hosts.app-01]
+address = "192.0.2.11"
+labels = { env = "prod", system = "orders" }
+read_paths = ["/etc/nginx"]
+log_paths = ["/var/log/nginx"]
+
+[hosts.db-01]
+address = "192.0.2.40"
+labels = { env = "prod", system = "orders", role = "database" }
+sensitivity = "restricted"
+
+[hosts.test-01]
+address = "192.0.2.90"
+labels = { env = "test", system = "billing" }
+
+# A person: every host of the orders system, plus one named host.
+[principals.alice]
+digest = "0000000000000000000000000000000000000000000000000000000000000000"
+expires = "2027-06-30"
+hosts = ["test-01"]
+select = [{ system = "orders" }]
+
+# An unattended agent: test hosts only, no file or log content, lower rate.
+[principals.inspection-bot]
+digest = "1111111111111111111111111111111111111111111111111111111111111111"
+select = [{ env = "test" }]
+tool_groups = ["inventory", "resources", "processes", "services", "network"]
+min_sensitivity = "restricted"
+calls_per_minute = 30

@@ -1,0 +1,59 @@
+# OpsLens HTTP service. Install as /etc/systemd/system/opslens.service.
+# Paths assume: virtualenv in /opt/opslens/venv, config in /etc/opslens, state and SSH keys in /var/lib/opslens.
+[Unit]
+Description=OpsLens read-only inspection service (MCP over HTTPS)
+Documentation=https://github.com/jumpsre/opslens-mcp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=opslens
+Group=opslens
+ExecStart=/opt/opslens/venv/bin/opslens serve-http --config /etc/opslens/config.toml
+Restart=on-failure
+RestartSec=5
+# Start-up errors (bad config, unreadable key, port in use) exit with 2: do not restart-loop on them.
+RestartPreventExitStatus=2
+# In-flight calls get 5 seconds to finish, then are cancelled and their audit records closed.
+TimeoutStopSec=20
+KillSignal=SIGTERM
+UMask=0077
+
+# The connection limit inside the service is 200; leave room for SSH children and files.
+LimitNOFILE=4096
+
+# Hardening. The service needs: outbound SSH, its listening socket, read access to its config
+# and keys, and write access to its state directory only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+StateDirectory=opslens
+StateDirectoryMode=0700
+ReadOnlyPaths=/etc/opslens
+# SSH control sockets live under XDG_RUNTIME_DIR when state_dir is long; give the service one of its own.
+RuntimeDirectory=opslens
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/opslens
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,7 @@
 <!-- ccx-template: 09 | 档位: S M L | 必需（S 档可只描述 CLI/库的公开接口） -->
 # 09 API 与接口契约
 
-- 契约版本：v0.4.2　冻结日期：2026-12-30（M1、M2、M3 范围）
+- 契约版本：v0.5.0　冻结日期：2026-12-30（M1–M4 范围）（M1、M2、M3 范围）
 - 校验命令：`python3 contracts/validate.py`
 
 ## 与模板的偏离
@@ -136,5 +136,6 @@ M3（0.4.0 冻结）：
 | 0.3.1 | 2026-12-29 | BE-021 审核后的修正：按字节截取的文本在解码前先去掉不完整的首行/末行（否则大于 1 MiB 的中文日志会被误判为二进制）；去掉 UTF-8 BOM；拒绝清单的扩展名规则覆盖密钥文件的备份副本（`server.key.bak`） | 否（拒绝清单略有收紧） | Claude（无新增 sudo 命令） |
 | 0.4.1 | 2026-12-29 | M3 审核后的修正：集群软件匹配必须先满足进程名条件（真实进程表上曾把无关进程误认为 ZooKeeper）；cvtsudoers 命令别名键名更正为 `Command_Aliases` | 否 | Claude（无新增 sudo 命令） |
 | 0.4.2 | 2026-12-30 | 真机测试（`docs/reports/realhost-2026-12-30.md`）后的修正：时间同步改用 `stat` 与 `chronyc`，不再调用会拉起 `systemd-timedated` 的 `timedatectl`；拒绝清单增加 `*_key`、`*_dsa`、`*_ecdsa`；连接复用套接字目录在 `state_dir` 过长时回退到 `XDG_RUNTIME_DIR`，否则启动即报配置错误；sudo 条目被拒后 600 秒内不重试；`check-host` 两处提示 | 否 | 用户确认（无新增 sudo 命令） |
+| 0.5.0 | 2026-12-30 | M4 HTTP 服务形态：配置增加 `[server]` 与 `[principals.*]`；新模块 `opslens.auth`；`Gateway.call` 增加 `principal`、`source`；按调用方授权与敏感级别下限；审计表结构版本 2；HTTP 层状态码约定；CLI 增加 `serve-http`、`token new`、`principal list/show`、`audit --auth`。工具清单、结果模式、命令目录不变；stdio 模式行为不变 | 否（新增） | 用户确认（无新增 sudo 命令，目标机侧无变化） |
 | 0.4.0 | 2026-12-29 | M3：冻结 8 个工具；命令目录新增 M3 命令表；各工具的解析与判定规则；错误原因 3 项；CLI 以 `evidence` 子命令取代原计划的 `report`；`get_firewall_rules` 更名为 `get_firewall_status`。**新增 3 条 sudo 命令**：`lslogins -p -a --export`、`cvtsudoers -f json /etc/sudoers`、`sshd -T`。防火墙规则与 RHEL 系补丁所需的 sudo 命令未获批准，不包含 | 否 | 用户，2026-12-29（三条 sudo 命令逐条批准） |
 | 0.3.2 | 2026-12-29 | 修正 `read_config` 的说明：二进制文件返回 `UNSUPPORTED`（`binary_file`），不是 `content` 为空。仅改说明文字，由 Codex 在 BE-027 中提出 | 否 | Claude |

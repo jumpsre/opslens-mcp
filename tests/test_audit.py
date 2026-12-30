@@ -35,7 +35,7 @@ class AuditTests(unittest.TestCase):
         columns = {
             "schema_meta": "version",
             "audit_event": ("seq request_id phase ts subject tool host_id arguments status commands "
-                            "duration_ms bytes_out redactions config_digest"),
+                            "duration_ms bytes_out redactions config_digest source"),
             "evidence": "evidence_id request_id host_id tool observed_at payload sha256 expires_at",
         }
         for table, names in columns.items():
@@ -51,14 +51,14 @@ class AuditTests(unittest.TestCase):
         self.addCleanup(reopened.close)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(reopened.list_events()[0]["request_id"], "r")
-        self.assertEqual(self.reader.execute("SELECT version FROM schema_meta").fetchall(), [(1,)])
+        self.assertEqual(self.reader.execute("SELECT version FROM schema_meta").fetchall(), [(2,)])
 
     def test_future_version(self) -> None:
         with self.reader:
-            self.reader.execute("UPDATE schema_meta SET version=2")
+            self.reader.execute("UPDATE schema_meta SET version=3")
         with self.assertRaises(RuntimeError):
             AuditStore(self.path)
-        self.assertEqual(self.reader.execute("SELECT version FROM schema_meta").fetchall(), [(2,)])
+        self.assertEqual(self.reader.execute("SELECT version FROM schema_meta").fetchall(), [(3,)])
 
     def test_schema_rollback_and_retry(self) -> None:
         path = self.path.with_name("retry.sqlite")

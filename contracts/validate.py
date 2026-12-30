@@ -141,6 +141,9 @@ def main():
     with open(ROOT / "examples" / "config.example.toml", "rb") as stream:
         config = tomllib.load(stream)
     failures += [f"config.example.toml {e}" for e in validate(config, load(SCHEMAS / "config.json"))]
+    with open(ROOT / "examples" / "config.http.example.toml", "rb") as stream:
+        config = tomllib.load(stream)
+    failures += [f"config.http.example.toml {e}" for e in validate(config, load(SCHEMAS / "config.json"))]
     for line in failures:
         print("FAIL", line)
     print(f"{len(failures)} contract failure(s)")

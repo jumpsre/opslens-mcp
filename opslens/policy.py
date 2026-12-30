@@ -5,10 +5,11 @@ from collections import deque
 from collections.abc import Callable
 from threading import Lock
 
-from .config import Config, HostConfig
+from .config import Config, HostConfig, Principal
 from .toolspec import TOOL_SPECS
 
 
+_SENSITIVITY_ORDER = ("standard", "restricted", "metadata_only")
 _METADATA_TOOLS = {
     "list_hosts", "get_host_facts", "get_resource_usage", "get_disk_usage",
     "get_firewall_status", "get_pending_updates",
@@ -25,9 +26,33 @@ _RESTRICTED_FIELDS = {
 }
 
 
-def authorize(config: Config, host_id: str, tool_group: str) -> HostConfig | None:
+def host_in_scope(host: HostConfig, principal: Principal) -> bool:
+    if "*" in principal.hosts or host.host_id in principal.hosts:
+        return True
+    return any(
+        selector and all(host.labels.get(key) == value for key, value in selector.items())
+        for selector in principal.select
+    )
+
+
+def effective_sensitivity(host: HostConfig, principal: Principal | None) -> str:
+    if principal is None:
+        return host.sensitivity
+    return max(host.sensitivity, principal.min_sensitivity, key=_SENSITIVITY_ORDER.index)
+
+
+def authorize(
+    config: Config, host_id: str, tool_group: str, principal: Principal | None = None
+) -> HostConfig | None:
     host = config.hosts.get(host_id)
-    return host if host is not None and tool_group in host.tool_groups else None
+    if host is None or tool_group not in host.tool_groups:
+        return None
+    if principal is not None:
+        if not host_in_scope(host, principal):
+            return None
+        if principal.tool_groups is not None and tool_group not in principal.tool_groups:
+            return None
+    return host
 
 
 def tool_allowed(sensitivity: str, tool: str) -> bool:
@@ -55,13 +80,17 @@ class RateLimiter:
         self._calls: dict[str, deque[float]] = {}
         self._lock = Lock()
 
-    def allow(self, subject: str) -> bool:
+    def allow(self, subject: str, limit: int | None = None) -> bool:
+        if limit is None:
+            limit = self._limit
+        elif type(limit) is not int or limit < 1:
+            raise ValueError("Invalid limit")
         with self._lock:
             now = self._clock()
             calls = self._calls.setdefault(subject, deque())
             while calls and calls[0] <= now - 60:
                 calls.popleft()
-            if len(calls) >= self._limit:
+            if len(calls) >= limit:
                 return False
             calls.append(now)
             return True

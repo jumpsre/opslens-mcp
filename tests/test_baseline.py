@@ -34,18 +34,21 @@ class Baseline(unittest.TestCase):
         self.assertEqual(project["dependencies"], ["mcp==1.30.0"])
 
     def test_only_server_imports_mcp(self):
+        # server_http additionally owns uvicorn; nothing else may import a web framework.
+        allowed = {"mcp": {"server.py", "server_http.py"}, "uvicorn": {"server_http.py"}, "starlette": set(),
+                   "httpx": set()}
         offenders = []
         for path in modules():
-            if path == PACKAGE / "server.py":
-                continue
             for node in ast.walk(parse(path)):
                 names = []
                 if isinstance(node, ast.Import):
                     names = [alias.name for alias in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                     names = [node.module]
-                if any(n == "mcp" or n.startswith("mcp.") for n in names):
-                    offenders.append(str(path.relative_to(ROOT)))
+                for name in names:
+                    top = name.split(".")[0]
+                    if top in allowed and path.name not in allowed[top]:
+                        offenders.append(f"{path.relative_to(ROOT)}: {top}")
         self.assertEqual(offenders, [])
 
     def test_no_shell_execution(self):

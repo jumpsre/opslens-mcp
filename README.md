@@ -2,7 +2,7 @@
 
 让大模型以**只读账户**检查你管理的 Linux 服务器：核对部署材料、巡检、排查、安全检查。模型只能调用一组审核过的只读工具，SSH 凭据不经过模型，每次读取都有审计记录和证据编号。
 
-**状态：v0.2 开发完成（M1 到 M3），尚未发布。** 五个场景均可用：核对部署材料、交维整改、日常巡检、故障排查、安全检查。全部测试通过，但只在一台 Ubuntu 开发机上用真实数据验证过，尚未在生产环境和其他发行版上验收，见"当前限制"。
+**状态：v0.2 开发完成（M1 到 M4），尚未发布。** 五个场景均可用；可以在个人工作站上以 stdio 方式使用，也可以作为 HTTPS 服务部署在运维节点上供多人和智能体凭令牌调用。全部测试通过，并在一台远程 Ubuntu 主机上实测过；尚未在生产环境和其他发行版上验收，按接入手册创建的只读账户与 sudoers 模板也还没有在真机上验证。
 
 ## 它解决什么问题
 
@@ -25,6 +25,18 @@
 读文件另有一层**路径策略**：模型只能读你在配置里为每台主机放行的目录；专门存放密钥的文件（私钥、`shadow`、keystore、名字带 `secret` 的文件、`.ssh` 目录等）即使在放行目录里也一律拒绝；符号链接解析后再查一遍。路径不合规时不执行任何远程命令。规则见 [contracts/catalog.md](contracts/catalog.md) 的"路径策略"。
 
 目标机上不安装任何组件，不常驻进程，不开端口。
+
+## 两种运行形态
+
+| | 本机 stdio | 运维节点 HTTPS 服务 |
+|---|---|---|
+| 启动 | 由 MCP 客户端拉起 `opslens serve` | 常驻 `opslens serve-http`（systemd） |
+| 谁在用 | 一个人，在自己的工作站上 | 多人和智能体，各自一个令牌 |
+| 身份与授权 | 本机系统用户；可访问配置里的全部主机 | 令牌对应的调用方；按人限定主机范围、工具组、敏感级别 |
+| 目标机密钥在哪 | 使用者的工作站 | 只在运维节点，服务账户可读 |
+| 模型所在环境能否绕过 OpsLens | **能**：客户端若有 shell 工具且读得到密钥，可以直接 `ssh` 到目标机，只剩目标机账户权限这一层 | 不能：调用方只有地址和令牌 |
+
+让模型自主执行巡检或排查、或多人共用时，用 HTTPS 服务形态，并在目标机的 `authorized_keys` 里用 `from=` 限定来源为运维节点。部署见 [docs/deploy-http.md](docs/deploy-http.md)。
 
 ## 快速开始
 
@@ -100,7 +112,9 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 - **读不到的内容**：只读账户本身没权限的文件；个人 crontab 的内容（只知道谁有）；他人进程的打开文件数、工作目录；容器的环境变量、挂载和资源限制；Docker 以外的容器运行时；LDAP/AD 等目录服务中的账户。
 - **协议层的畸形请求不入审计。** 参数不是对象、工具名不是字符串这类请求由 MCP SDK 直接拒绝，到不了审计；它们不会执行任何命令。
 - **被中断的调用**在审计中记为 `CANCELLED`；进程被强制终止时可能只有 `START` 没有 `END`。
-- 目标机须是使用 systemd 的 Linux，且工作站能直连其 SSH 端口。
+- **HTTPS 服务的令牌是静态的。** 不与人员系统联动，离职回收靠管理员删除调用方并重启；令牌泄露后在吊销前等同于其授权范围的只读访问凭据。审计库和证据不按调用方隔离。
+- **HTTPS 服务需要网络层配合。** 服务有认证、失败封禁和连接数上限，但持续建连的来源仍可能在短时间内占满连接；端口应只对使用者网段开放。systemd 单元未以 root 实际安装运行过；反向代理部署、内部 CA、托管平台客户端未实测。
+- 目标机须是使用 systemd 的 Linux，且运行 OpsLens 的机器能直连其 SSH 端口。
 
 ## 文档
 
@@ -108,6 +122,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 |---|---|
 | 设计与决策 | [docs/spec/01-overview.md](docs/spec/01-overview.md) |
 | 架构 | [docs/spec/06-architecture.md](docs/spec/06-architecture.md) |
+| 在运维节点上部署 HTTPS 服务 | [docs/deploy-http.md](docs/deploy-http.md) |
 | 安全模型与残余风险 | [docs/spec/12-security.md](docs/spec/12-security.md) |
 | 工具契约与错误码 | [docs/spec/09-api-contracts.md](docs/spec/09-api-contracts.md)、[contracts/errors.md](contracts/errors.md) |
 | 里程碑 | [docs/spec/13-milestones.md](docs/spec/13-milestones.md) |

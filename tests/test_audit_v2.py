@@ -75,6 +75,7 @@ class AuditV2Tests(unittest.TestCase):
                           ('e', 'r', NULL, 'inventory', '1970-01-01T00:00:01Z', '{}', ?, 86400)""",
                        ("cd" * 32,))
             db.row_factory = sqlite3.Row
+            old_columns = [r["name"] for r in db.execute("PRAGMA table_info(audit_event)")]
             rows = db.execute("SELECT * FROM audit_event ORDER BY seq")
             expected = [dict(row, source=None) for row in rows]
 
@@ -87,6 +88,8 @@ class AuditV2Tests(unittest.TestCase):
                 self.assertEqual(len(store.list_auth_events()), 1)
                 with closing(sqlite3.connect(self.path)) as db:
                     self.assertEqual(db.execute("SELECT version FROM schema_meta").fetchall(), [(2,)])
+                    columns = [r[1] for r in db.execute("PRAGMA table_info(audit_event)")]
+                    self.assertEqual(columns, [*old_columns, "source"])
 
     def test_upgrade_rolls_back_on_failure(self) -> None:
         with closing(sqlite3.connect(self.path)) as db:
@@ -103,6 +106,8 @@ class AuditV2Tests(unittest.TestCase):
         store = self.open_store(self.path)
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT version FROM schema_meta").fetchall(), [(2,)])
+            columns = [r[1] for r in db.execute("PRAGMA table_info(auth_event)")]
+            self.assertEqual(columns, ["seq", "ts", "source", "reason", "count"])
         store.start("http", "operator", None, None, None, "ab" * 32, source="2001:db8::1")
         store.finish("http", "DENIED", [], 0, 0, 0)
         store.start("stdio", "operator", None, None, None, "ab" * 32)
@@ -160,6 +165,8 @@ class AuditV2Tests(unittest.TestCase):
             db.execute("UPDATE schema_meta SET version = 3")
         with self.assertRaises(RuntimeError):
             self.open_store(self.path)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT version FROM schema_meta").fetchall(), [(3,)])
 
     def test_bounded_counters(self) -> None:
         store = self.open_store()

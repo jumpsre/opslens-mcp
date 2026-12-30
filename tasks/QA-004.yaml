@@ -1,0 +1,33 @@
+# ccx task card. Schema: task-card.schema.json
+id: QA-004
+title: M4 端到端：真实 HTTPS + 回环 sshd
+owner: claude
+type: test
+risk: low
+depends_on: [FE-030, BE-060]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  tests/e2e/test_http.py：自签证书的真实 HTTPS 服务（opslens serve-http 子进程）→ 回环 sshd。用 MCP SDK 的 HTTP 客户端跑通工具；
+  认证、越权、封禁、吊销（改配置后重启）、令牌明文不落盘、stdio 与 HTTP 结果一致。需要真实套接字，由 Claude 在沙箱外实现与运行。
+acceptance:
+  - 端到端用例全部通过且 0 跳过（OPSLENS_REQUIRE_SSHD=1）
+scope:
+  allow:
+    - tests/e2e/**
+    - tests/sshd_fixture.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: baseline2
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false

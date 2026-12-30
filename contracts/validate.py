@@ -3,7 +3,7 @@
 
 Implements the JSON Schema subset the contracts are restricted to:
 $ref (relative file), type, enum, const, required, properties,
-additionalProperties, items, minItems, maxItems, minimum, maximum,
+additionalProperties, items, minItems, maxItems, uniqueItems, minimum, maximum,
 minLength, maxLength, pattern (ECMA semantics: a trailing '$' does not match
 before a final newline), anyOf.
 
@@ -69,6 +69,8 @@ def validate(value, schema, base=SCHEMAS, path="$"):
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", len(value)):
             errors.append(f"{path}: item count out of range")
+        if schema.get("uniqueItems") and any(item in value[:i] for i, item in enumerate(value)):
+            errors.append(f"{path}: duplicate items")
         if "items" in schema:
             for i, item in enumerate(value):
                 errors += validate(item, schema["items"], base, f"{path}[{i}]")

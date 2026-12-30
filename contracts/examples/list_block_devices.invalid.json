@@ -1,0 +1,84 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "list_block_devices",
+  "host_id": "app-01",
+  "observed_at": "2026-12-30T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "total_count": 5,
+    "devices": [
+      {
+        "name": "sda",
+        "kname": "sda",
+        "parents": [],
+        "type": "disk",
+        "size_bytes": 107374182400,
+        "fstype": null,
+        "mountpoint": null,
+        "read_only": false,
+        "rotational": false,
+        "state": "idle"
+      },
+      {
+        "name": "sda1",
+        "kname": "sda1",
+        "parents": [
+          "sda"
+        ],
+        "type": "part",
+        "size_bytes": 1073741824,
+        "fstype": "vfat",
+        "mountpoint": "/boot/efi",
+        "read_only": false,
+        "rotational": false,
+        "state": "mounted"
+      },
+      {
+        "name": "sda2",
+        "kname": "sda2",
+        "parents": [
+          "sda"
+        ],
+        "type": "part",
+        "size_bytes": 106300440576,
+        "fstype": "xfs",
+        "mountpoint": "/",
+        "read_only": false,
+        "rotational": false,
+        "state": "mounted"
+      },
+      {
+        "name": "sdb",
+        "kname": "sdb",
+        "parents": [],
+        "type": "disk",
+        "size_bytes": 536870912000,
+        "fstype": null,
+        "mountpoint": null,
+        "read_only": false,
+        "rotational": false,
+        "state": "unformatted"
+      },
+      {
+        "name": "sdc",
+        "kname": "sdc",
+        "parents": [],
+        "type": "disk",
+        "size_bytes": 536870912000,
+        "fstype": "xfs",
+        "mountpoint": null,
+        "read_only": false,
+        "rotational": false,
+        "state": "formatted_unmounted"
+      }
+    ],
+    "unused_candidates": [
+      "sdb",
+      "sdc"
+    ]
+  }
+}

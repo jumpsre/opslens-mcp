@@ -1,6 +1,6 @@
 # 命令目录契约
 
-契约版本 0.6.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
+契约版本 0.7.0。本文件约定 OpsLens 可以在目标机上执行的**全部**命令。它同时是三方的约定：
 - 实现（`opslens/catalog/`）只能渲染这里列出的命令；
 - sudoers 模板（`deploy/sudoers.d/opslens-ro`）与标注 sudo 的条目逐字一致；
 - 审核时以本文件为准：实现中出现本文件没有的命令即为缺陷。
@@ -132,6 +132,16 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 
 未获批准、因此本版本不包含的 sudo 命令：`nft list ruleset`、`iptables-save`（防火墙规则）、`dnf -C -q updateinfo list --security`（RHEL 系补丁）。相应地 `get_firewall_status` 只报告服务状态，`get_pending_updates` 只支持 apt。
 
+## M5 命令表
+本表两条命令都以普通权限执行，不新增 sudo 命令。
+
+| 条目 | 命令 | 权限 | 用于工具 | 说明 |
+|---|---|---|---|---|
+| `disk.blockdev` | `lsblk -P -b -o NAME,KNAME,PKNAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,RO,ROTA` | 普通 | `list_block_devices` | 每个设备一行 `KEY="value"`，大小以字节计。用 `-P` 而不是 JSON：util-linux 2.27 之前（CentOS 7）不支持 `-J`。程序不存在或不认识某一列 → `UNSUPPORTED` |
+| `disk.path_fs` | `df -PT -B1 -- {path}` | 普通 | `get_disk_usage`（给了 `path` 时） | 报告该路径所在的文件系统。只读文件系统元数据，不读文件内容。路径不存在或无权进入 → `path_lookup` 为 `null` 并记缺口 |
+
+`summarize_middleware` 不新增命令：对每台主机执行与 `get_cluster_evidence` 相同的条目（进程表、监听、已建立连接、地址），sudo 的使用与降级规则也相同。
+
 ## 接入检查命令（仅 `opslens check-host` 使用，不对模型开放）
 | 条目 | 命令 | 权限 | 说明 |
 |---|---|---|---|
@@ -151,6 +161,7 @@ ssh -F /dev/null -T -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none
 | `{unit}` | 模型参数 `unit` | `^[A-Za-z0-9][A-Za-z0-9_@.:-]{0,119}\.service$`；命令中位于 `--` 之后 |
 | `{pids}` | OpsLens 从 `ss` 输出解析 | 1 到 500 个十进制正整数，以逗号连接；不来自模型 |
 | `{path}` | 模型参数 `path`，或 `file.realpath` 的输出 | 与 `tools.json` 中 `read_config` 的 `path` 参数模式相同（绝对路径，字符限于字母、数字和 `_.@+,:=/-`，不含 `.` 或 `..` 路径段，最长 256）；必须先通过路径策略。`realpath` 的输出不匹配该模式时返回 `DENIED` |
+| `{path}`（仅 `disk.path_fs`） | 模型参数 `path` | 同上的字符模式。**只检查拒绝清单，不要求在 `read_paths`/`log_paths` 允许范围内**：该命令不读取内容，只返回所在文件系统。命中拒绝清单 → `DENIED`。不先执行 `realpath` |
 | `{cron_file}` | OpsLens 从 `cron.files` 输出解析 | `^/etc/cron\.d/[A-Za-z0-9_.-]{1,100}$`；不来自模型 |
 | `{priority}` | 模型参数 `priority` | `err`、`warning`、`info`、`debug` 之一 |
 | `{minutes}` | 模型参数 `since_minutes` | 1 到 10080 的整数 |

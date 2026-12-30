@@ -1,0 +1,50 @@
+{
+  "schema_version": "0.2",
+  "request_id": "0123456789abcdef0123456789abcdef",
+  "evidence_id": "E-0123456789ab",
+  "tool": "get_disk_usage",
+  "observed_at": "2026-12-29T09:00:00Z",
+  "partial": false,
+  "gaps": [],
+  "redactions": 0,
+  "data": {
+    "filesystems": [
+      {
+        "mount": "/",
+        "source": "/dev/mapper/rl-root",
+        "fstype": "xfs",
+        "size_bytes": 53660876800,
+        "used_bytes": 21474836480,
+        "avail_bytes": 32186040320,
+        "used_pct": 40.0,
+        "inodes_total": 26214400,
+        "inodes_used_pct": 1.2,
+        "read_only": false
+      },
+      {
+        "mount": "/data",
+        "source": "/dev/sdb1",
+        "fstype": "ext4",
+        "size_bytes": 536870912000,
+        "used_bytes": 494779236352,
+        "avail_bytes": 14680064000,
+        "used_pct": 97.1,
+        "inodes_total": 32768000,
+        "inodes_used_pct": 88.0,
+        "read_only": false
+      }
+    ],
+    "path_lookup": {
+      "path": "/var/lib/mysql",
+      "mount": "/",
+      "source": "/dev/mapper/rl-root",
+      "fstype": "xfs",
+      "size_bytes": 53660876800,
+      "used_bytes": 21474836480,
+      "avail_bytes": 32186040320,
+      "used_pct": 40.0,
+      "on_root_filesystem": true
+    }
+  },
+  "host_id": "app-01"
+}

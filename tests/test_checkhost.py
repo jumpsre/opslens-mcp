@@ -31,7 +31,8 @@ class FakeTransport:
         aliases = {line.split()[1]: line.split(" = ")[1] for line in lines if line.startswith("Cmnd_Alias ")}
         rule = next(line for line in lines if line.startswith("opslens-ro ALL="))
         names = rule.partition("=")[2].removeprefix(sudo_rule("")).strip().split(", ")
-        wrapped = sudo_rule(", ".join(aliases[name] for name in names)).replace(", ", ",\n        ")
+        commands = ", ".join(aliases[name] for name in names).replace("=", r"\=")
+        wrapped = sudo_rule(commands).replace(", ", ",\n        ")
         self.responses = {
             "host.uname": result("Linux EXAMPLE"),
             "check.passwd": result("reader:x:123:123::/home/reader:/bin/bash\n"),
@@ -89,7 +90,15 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         commands = listing.partition(header)[2].strip()
         self.assertEqual(len(commands.splitlines()), 1)
         self.assertEqual(len(commands.split(", ")), 21)
+        self.assertEqual(commands.count(r"--time-format\=iso"), 2)
         fake.responses["check.sudo_list"] = result(listing)
+        checks = await check_host(inventory(self), "node", fake)
+        self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
+
+    async def test_unescaped_lslogins_rule(self):
+        fake = FakeTransport()
+        rule = sudo_rule("/bin/lslogins -p -a --export --time-format=iso")
+        fake.responses["check.sudo_list"] = result(rule)
         checks = await check_host(inventory(self), "node", fake)
         self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
 
@@ -164,7 +173,10 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
                 checks = await check_host(inventory(self), "node", fake)
                 self.assertEqual([(c.name, c.status) for c in checks if c.status != "PASS"],
                                  [(name, "WARN")])
-                self.assertIn(tool, next(c.detail for c in checks if c.name == name))
+                expected = f"Sudo denied, {tool} will use reduced access"
+                if name == "sudo-docker":
+                    expected = "Sudo denied or Docker not installed, list_containers will use reduced access"
+                self.assertEqual(next(c.detail for c in checks if c.name == name), expected)
                 self.assertNotIn("EXAMPLE", repr(checks))
 
     async def test_check_host_retries_denied_sudo(self):
@@ -238,7 +250,9 @@ class CheckExitTests(unittest.TestCase):
             "(ALL) ALL\nUser reader may run the following commands on node:\n"
             + sudo_rule("/bin/ss -H -lntup"),
             sudo_rule("ALL"),
-            sudo_rule("/sbin/lslogins -p -a --export --time-format=iso"),
+            sudo_rule(r"/sbin/lslogins -p -a --export --time-format\=iso"),
+            sudo_rule(r"/bin/lslogins -p -a --export --time-format\=short"),
+            sudo_rule(r"/bin/ss -H -lntup\, /sbin/sshd -T"),
             sudo_rule("/usr/sbin/cvtsudoers -f json /etc/sudoers"),
             sudo_rule("/bin/sshd -T"), sudo_rule("/sbin/sshd -T -o EXAMPLE"),
             "(ALL) ALL", "(ALL : ALL) ALL", sudo_rule("ALL", run_as=""), sudo_rule("/bin/EXAMPLE"),

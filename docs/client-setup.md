@@ -70,7 +70,7 @@ chmod 0600 ~/.config/opslens/config.toml
 
 ## 四、接入 MCP 客户端
 
-OpsLens 以 stdio 方式运行：由客户端启动 `opslens serve` 子进程，不监听任何网络端口。
+OpsLens 有两种接入方式。本节先讲 stdio：由客户端启动 `opslens serve` 子进程，不监听任何网络端口。连接管理员部署在运维节点上的服务见[下文](#连接运维节点上的服务)，那种方式下本文前三节（安装、写配置、检查主机）都由管理员在运维节点上完成，使用者不需要做。
 
 ### Claude Code
 
@@ -94,6 +94,24 @@ claude mcp add opslens -- /绝对路径/opslens-mcp/.venv/bin/opslens serve
   }
 }
 ```
+
+### 连接运维节点上的服务
+
+管理员按 [deploy-http.md](deploy-http.md) 部署后，会给你两样东西：服务地址和你个人的令牌。令牌等同于你的访问凭据，不要写进共享文档或聊天记录。
+
+Claude Code：
+
+```bash
+claude mcp add --transport http opslens https://opslens.ops.example:8443/mcp \
+  --header "Authorization: Bearer <你的令牌>"
+```
+
+其他支持远程 MCP（Streamable HTTP）的客户端：服务地址填 `https://<主机名>:<端口>/mcp`，并添加请求头 `Authorization: Bearer <你的令牌>`。
+
+- 服务用内部 CA 或自签证书时，客户端所在环境要信任该证书（例如把 CA 证书加入系统信任库，或用客户端提供的方式指定）。不要关闭证书校验。
+- 你能看到的主机和工具由管理员按人配置；`list_hosts` 只列出你有权访问的主机。访问范围之外的主机会得到 `DENIED`，与主机不存在的返回相同。
+- 令牌丢失或疑似泄露时，立即通知管理员吊销并重新发放。
+- 连续多次认证失败后，你所在的来源地址会被临时拒绝几分钟，这期间正确的令牌也不可用。
 
 ### 安装 Skills（可选，建议）
 

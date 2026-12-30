@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from functools import partial
@@ -16,10 +17,11 @@ def result(out: str = "", code: int = 0, err: str = "") -> ExecResult:
     return ExecResult(code, out.encode(), err.encode(), False, False, None)
 
 
-def inventory(sudo: bool = True) -> Config:
+def inventory(case: unittest.TestCase, sudo: bool = True) -> Config:
+    state_dir = case.enterContext(tempfile.TemporaryDirectory())
     host = HostConfig("node", "127.0.0.1", 22, "reader", "/example", "/known", sudo,
                       "standard", (), {}, (), ())
-    return Config("/example", 30, 180, 120, 5, 5, {"node": host}, "digest")
+    return Config(state_dir, 30, 180, 120, 5, 5, {"node": host}, "digest")
 
 
 class FakeTransport:
@@ -63,7 +65,7 @@ class FakeTransport:
 class HostTests(unittest.IsolatedAsyncioTestCase):
     async def test_catalog_and_limits(self):
         fake = FakeTransport()
-        config = inventory()
+        config = inventory(self)
         checks = await check_host(config, "node", fake)
         self.assertEqual([item.name for item in checks],
                          ["connect", "account", "groups", "home", "sudo-rules", "sudo-listeners",
@@ -87,14 +89,14 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(commands.splitlines()), 1)
         self.assertEqual(len(commands.split(", ")), 19)
         fake.responses["check.sudo_list"] = result(listing)
-        checks = await check_host(inventory(), "node", fake)
+        checks = await check_host(inventory(self), "node", fake)
         self.assertEqual(next(c.status for c in checks if c.name == "sudo-rules"), "PASS")
 
     async def test_connection_failures_stop(self):
         for reason in ("auth", "connect", "host_key"):
             fake = FakeTransport()
             fake.responses["host.uname"] = ExecResult(None, b"", b"EXAMPLE", False, False, reason)
-            checks = await check_host(inventory(), "node", fake)
+            checks = await check_host(inventory(self), "node", fake)
             self.assertEqual(len(fake.calls), 1)
             self.assertEqual(checks[0].status, "FAIL")
             self.assertIn(reason, checks[0].detail)
@@ -103,7 +105,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
     async def test_unsafe_home_never_sent(self):
         fake = FakeTransport()
         fake.responses["check.passwd"] = result("reader:x:123:123::/home/$EXAMPLE:/bin/bash")
-        checks = await check_host(inventory(), "node", fake)
+        checks = await check_host(inventory(self), "node", fake)
         self.assertEqual(checks[1].status, "FAIL")
         self.assertNotIn("check.home", [call[0] for call in fake.calls])
         self.assertNotIn("EXAMPLE", repr(checks))
@@ -115,7 +117,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(key=key):
                 fake = FakeTransport()
                 fake.responses[key] = output
-                checks = await check_host(inventory(), "node", fake)
+                checks = await check_host(inventory(self), "node", fake)
                 self.assertIn("FAIL", [item.status for item in checks])
 
     async def test_missing_sudo(self):
@@ -124,7 +126,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             for enabled, expected in ((True, "WARN"), (False, "PASS")):
                 fake = FakeTransport()
                 fake.responses["check.sudo_list"] = listing
-                checks = await check_host(inventory(enabled), "node", fake)
+                checks = await check_host(inventory(self, enabled), "node", fake)
                 rules = next(c for c in checks if c.name == "sudo-rules")
                 self.assertEqual(rules.status, expected)
                 self.assertEqual(rules.detail, (
@@ -134,7 +136,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_disabled_sudo(self):
         fake = FakeTransport()
-        checks = await check_host(inventory(False), "node", fake)
+        checks = await check_host(inventory(self, False), "node", fake)
         self.assertEqual(fake.argv, [catalog.render("host.uname"),
                                      catalog.render("check.passwd", user="reader"),
                                      catalog.render("check.groups"),
@@ -157,7 +159,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(key=key):
                 fake = FakeTransport()
                 fake.responses[key] = result("", 1, "EXAMPLE not allowed")
-                checks = await check_host(inventory(), "node", fake)
+                checks = await check_host(inventory(self), "node", fake)
                 self.assertEqual([(c.name, c.status) for c in checks if c.status != "PASS"],
                                  [(name, "WARN")])
                 self.assertIn(tool, next(c.detail for c in checks if c.name == name))
@@ -165,7 +167,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_check_host_retries_denied_sudo(self):
         fake = FakeTransport()
-        config = inventory()
+        config = inventory(self)
         fake.responses["net.listen_sudo"] = result("", 1, "not allowed")
         for expected in ("WARN", "PASS"):
             checks = await check_host(config, "node", fake)
@@ -177,7 +179,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         fake = FakeTransport()
         for key in ("acct.lslogins_sudo", "sudo.rules_sudo", "ssh.effective_sudo"):
             fake.responses[key] = result("", 127, "EXAMPLE")
-        checks = {c.name: c for c in await check_host(inventory(), "node", fake)}
+        checks = {c.name: c for c in await check_host(inventory(self), "node", fake)}
         for name in ("sudo-logins", "sudo-sudoers", "sudo-sshd"):
             self.assertEqual(checks[name].status, "PASS")
             self.assertIn("not installed", checks[name].detail)
@@ -187,7 +189,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         for truncated, expected in ((False, "PASS"), (True, "FAIL")):
             fake = FakeTransport()
             fake.responses["ctr.docker_sudo"] = ExecResult(127, b"", b"EXAMPLE", truncated, False, None)
-            checks = await check_host(inventory(), "node", fake)
+            checks = await check_host(inventory(self), "node", fake)
             docker = next(c for c in checks if c.name == "sudo-docker")
             self.assertEqual(docker.status, expected)
             if not truncated:
@@ -200,7 +202,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(groups=groups):
                 fake = FakeTransport()
                 fake.responses["check.groups"] = result("EXAMPLE " + groups)
-                checks = {c.name: c for c in await check_host(inventory(), "node", fake)}
+                checks = {c.name: c for c in await check_host(inventory(self), "node", fake)}
                 self.assertEqual(checks["groups"].status, "PASS")
                 logs = checks["log-groups"]
                 self.assertEqual(logs.status, "PASS" if adm else "WARN")
@@ -241,7 +243,8 @@ class CheckExitTests(unittest.TestCase):
                     fake = FakeTransport()
                     fake.responses[key] = result(value)
                     out = StringIO()
-                    with patch.object(cli, "load", return_value=inventory(enabled)), redirect_stdout(out), \
+                    config = inventory(self, enabled)
+                    with patch.object(cli, "load", return_value=config), redirect_stdout(out), \
                             patch.object(cli, "check_host", partial(check_host, transport=fake)):
                         self.assertEqual(cli.main(["check-host", "node", "--json"]), 1)
                     self.assertNotIn("EXAMPLE", out.getvalue())

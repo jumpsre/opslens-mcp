@@ -1,6 +1,6 @@
 # 错误码与缺口码
 
-契约版本 0.5.1。模式见 `schemas/error.json`、`schemas/envelope.json`。
+契约版本 0.6.0。模式见 `schemas/error.json`、`schemas/envelope.json`。
 
 ## 两种结果
 - **失败**：整个调用没有可用数据，返回 `{"request_id", "error": {"code", "message", "details"?}}`。

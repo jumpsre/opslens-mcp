@@ -3,6 +3,7 @@
   "additionalProperties": false,
   "required": [
     "password_status_available",
+    "password_empty_source",
     "total_count",
     "accounts",
     "uid0_accounts",
@@ -11,6 +12,13 @@
   "properties": {
     "password_status_available": {
       "type": "boolean"
+    },
+    "password_empty_source": {
+      "enum": [
+        "lslogins",
+        "passwd",
+        null
+      ]
     },
     "total_count": {
       "type": "integer",
@@ -75,7 +83,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
           },
           "password_max_days": {
             "type": [

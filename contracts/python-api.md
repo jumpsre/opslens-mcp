@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.5.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.6.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -202,7 +202,16 @@ def select_lines(lines: Sequence[str], contains: str | None, max_lines: int) -> 
 - `can_login`：登录 shell 的 basename 不是 `nologin`、`false`、`sync`、`shutdown`、`halt`，且 shell 非空。
 - `system`：UID 在 1 到 999 之间（UID 0 不算系统账户）。
 - 高权限组：`root`、`wheel`、`sudo`、`admin`、`docker`、`disk`、`lxd`、`shadow`、`adm`、`systemd-journal`。`privileged_groups` 只列出存在且有成员的组；成员包含以该组为主组的账户。
-- 口令状态只取自 `acct.lslogins_sudo` 的 `PWD-EMPTY`、`PWD-LOCK`、`PWD-CHANGE`、`PWD-MAX`（`--export` 输出为 `KEY="value"` 形式）；该条目不可用时四个字段一律为 `null`，`password_status_available` 为 `false`，并记 `PERMISSION_DENIED`（被拒）或 `UNSUPPORTED`（程序不存在）缺口。
+- 口令状态（0.6.0 重写；依据 util-linux 与 shadow-utils 各版本源码及 Ubuntu 24.04 真机输出）：
+  1. 执行 `acct.lslogins_sudo`，取每个账户的 `PWD-EMPTY`、`PWD-LOCK`、`PWD-DENY`、`PWD-CHANGE`、`PWD-MAX`（`--export` 输出为 `KEY="value"` 形式；`PWD-DENY` 缺失视为 `0`）。
+  2. `password_last_change`：`PWD-CHANGE` 以 `YYYY-MM-DD` 开头时取这前 10 个字符，早于 `1970-01-02` 的视为未知；其余一律 `null`（util-linux 2.25、2.26 忽略 `--time-format`，仍输出短格式）。只要有非空值被丢弃，记一条 `UNSUPPORTED` 缺口（字段 `accounts[].password_last_change`）。`password_max_days` 取 `PWD-MAX`。
+  3. 第 1 步成功时执行 `acct.lslogins_version`，取第一个 `主.次` 版本号。
+     - **低于 2.38**：`password_empty` 取 `PWD-EMPTY`；`password_locked` 取 `PWD-LOCK` 或 `PWD-DENY` 为 1。`password_empty_source` 为 `"lslogins"`，不执行第 4 步。
+     - **2.38 及以上，或版本取不到**：`PWD-EMPTY=0` → `password_empty` 为 `false`，`password_locked` 取 `PWD-LOCK` 或 `PWD-DENY`；`PWD-EMPTY=1` 且 `PWD-LOCK=1`（字段为 `!`、`!!`）→ `password_empty` 为 `false`、`password_locked` 为 `true`；`PWD-EMPTY=1` 且 `PWD-LOCK=0`（空串与 `*` 无法区分）→ 两个字段都为 `null`，留给第 4 步。
+  4. 第 1 步因程序不存在而失败，或第 3 步走了"2.38 及以上"分支，则执行 `acct.pwstatus_sudo`。逐行按空白切分，至少两列且第二列为 `P`、`NP`、`L` 之一才算有效行（其余行跳过；没有任何有效行按解析失败处理）。成功时，对输出中出现的每个本地账户：`password_empty` 取 状态为 `NP`，`password_locked` 取 状态为 `L`（**覆盖**第 3 步的值）；`password_empty_source` 为 `"passwd"`。输出中没有的账户保持第 3 步的值；`/etc/passwd` 之外的账户（目录服务）忽略。
+  5. 第 4 步需要执行但失败（被拒、`sudo=false`、退出码非零、解析失败）：保持第 3 步的值，`password_empty_source` 为 `"lslogins"`（第 1 步也不可用时为 `null`）；只要有账户的 `password_empty` 为 `null`，记一条缺口，字段 `accounts[].password_empty`，被拒或 `sudo=false` 为 `PERMISSION_DENIED`，其余为 `UNSUPPORTED`，说明"该主机的 lslogins 不区分空口令与禁用口令，且 passwd -S -a 不可用"。
+  6. `password_status_available`：第 1 步或第 4 步至少一个成功。两者都不可用时五个口令字段一律为 `null`，并按第 1 步的失败原因记 `PERMISSION_DENIED` 或 `UNSUPPORTED` 缺口（与 0.5 相同）。
+  7. `password_locked` 的含义是"该账户不能用口令登录"（字段以 `!` 或 `*` 开头），不区分管理员锁定与从未设置口令；它不代表账户不能经密钥登录。
 - 不返回 GECOS（可能含个人信息）。超过 2000 个账户时截断并记 `TRUNCATED`。
 
 **sudo 规则（`get_sudo_rules`）**

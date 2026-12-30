@@ -6,6 +6,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,8 @@ from uuid import uuid4
 
 from . import policy, toolspec
 from .audit import AuditStore
-from .config import Config
+from .auth import Authenticator, AuthResult
+from .config import Config, HostConfig, Principal
 from .executor import Transport, ssh_transport
 from .tools import HANDLERS, ToolContext, ToolError
 
@@ -62,6 +64,13 @@ def _error(request_id: str, code: str, reason: str | None = None) -> dict:
     return {"request_id": request_id, "error": error}
 
 
+def _effective_host(host: HostConfig, caller: Principal) -> HostConfig:
+    groups = host.tool_groups
+    if caller.tool_groups is not None:
+        groups = tuple(group for group in groups if group in caller.tool_groups)
+    return replace(host, sensitivity=policy.effective_sensitivity(host, caller), tool_groups=groups)
+
+
 class Gateway:
     def __init__(self, config: Config, transport: Transport = ssh_transport,
                  database: str | None = None, *, clock: Callable[[], float] = time.monotonic) -> None:
@@ -69,7 +78,8 @@ class Gateway:
         self.transport = transport
         self._clock = clock
         self._sudo_denied_until: dict[tuple[str, str], float] = {}
-        self._limiter = policy.RateLimiter(config.calls_per_minute)
+        self._limiter = policy.RateLimiter(config.calls_per_minute, clock=clock)
+        self._authenticator = Authenticator(config, monotonic=clock)
         self._slots = asyncio.Semaphore(config.global_concurrency)
         self._locks = {name: asyncio.Lock() for name in config.hosts}
         self.audit: AuditStore | None = None
@@ -86,6 +96,24 @@ class Gateway:
         if self.audit is not None:
             self.audit.close()
             self.audit = None
+
+    def authenticate(self, token: str | None, source: str) -> AuthResult:
+        result = self._authenticator.authenticate(token, source)
+        if result.reason is not None and self.audit is not None:
+            # Failure logging must preserve the original denial and retry interval.
+            with suppress(Exception):
+                self.audit.record_auth_failure(source, result.reason)
+        return result
+
+    def visible_tools(self, principal: str | None) -> tuple[str, ...]:
+        if principal is None:
+            return TOOLS
+        caller = self.config.principals.get(principal)
+        if caller is None:
+            return ()
+        if caller.tool_groups is None:
+            return TOOLS
+        return tuple(name for name in TOOLS if toolspec.TOOL_SPECS[name].group in caller.tool_groups)
 
     async def _execute(self, request_id: str, tool: str, ctx: ToolContext) -> dict:
         try:
@@ -108,9 +136,12 @@ class Gateway:
         except Exception:
             return _error(request_id, "INTERNAL")
 
-    async def call(self, subject: str, tool: str, arguments: Mapping[str, Any]) -> dict:
+    async def call(self, subject: str, tool: str, arguments: Mapping[str, Any], *,
+                   principal: str | None = None, source: str | None = None) -> dict:
         started = time.monotonic()
         request_id = uuid4().hex
+        if principal is not None:
+            subject = principal
         ctx = ToolContext(self.config, self.transport, None, {}, (),
                           sudo_denied_until=self._sudo_denied_until, clock=self._clock)
         name = args = host_id = result = None
@@ -120,11 +151,27 @@ class Gateway:
                 raise ToolError("INVALID_ARGUMENT")
             args = dict(arguments)
             ctx.arguments = args
-            if not self._limiter.allow(subject):
+            caller = self.config.principals.get(principal) if principal is not None else None
+            if principal is not None and caller is None:
+                raise ToolError("DENIED")
+            if not self._limiter.allow(subject, caller.calls_per_minute if caller else None):
                 raise ToolError("RATE_LIMITED")
-            if name != "list_hosts":
-                host = policy.authorize(self.config, args["host_id"], toolspec.TOOL_SPECS[name].group)
-                if host is None or not policy.tool_allowed(host.sensitivity, name):
+            group = toolspec.TOOL_SPECS[name].group
+            if name == "list_hosts":
+                if caller is not None:
+                    if caller.tool_groups is not None and group not in caller.tool_groups:
+                        raise ToolError("DENIED")
+                    ctx.config = replace(self.config, hosts={
+                        key: _effective_host(item, caller)
+                        for key, item in self.config.hosts.items() if policy.host_in_scope(item, caller)
+                    })
+            else:
+                host = policy.authorize(self.config, args["host_id"], group, principal=caller)
+                if host is None:
+                    raise ToolError("DENIED")
+                if caller is not None:
+                    host = _effective_host(host, caller)
+                if not policy.tool_allowed(host.sensitivity, name):
                     raise ToolError("DENIED")
                 host_id = host.host_id
                 ctx.host = host
@@ -152,7 +199,7 @@ class Gateway:
                                     int((time.monotonic() - started) * 1000), size, ctx.redactions)
 
         start = asyncio.create_task(asyncio.to_thread(
-            audit.start, request_id, subject, name, host_id, args, self.config.digest,
+            audit.start, request_id, subject, name, host_id, args, self.config.digest, source,
         ))
         try:
             # Keep START awaitable if cancellation arrives while SQLite is writing it.

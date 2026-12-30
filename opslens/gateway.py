@@ -4,7 +4,7 @@ import asyncio
 import json
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,9 +64,11 @@ def _error(request_id: str, code: str, reason: str | None = None) -> dict:
 
 class Gateway:
     def __init__(self, config: Config, transport: Transport = ssh_transport,
-                 database: str | None = None) -> None:
+                 database: str | None = None, *, clock: Callable[[], float] = time.monotonic) -> None:
         self.config = config
         self.transport = transport
+        self._clock = clock
+        self._sudo_denied_until: dict[tuple[str, str], float] = {}
         self._limiter = policy.RateLimiter(config.calls_per_minute)
         self._slots = asyncio.Semaphore(config.global_concurrency)
         self._locks = {name: asyncio.Lock() for name in config.hosts}
@@ -109,7 +111,8 @@ class Gateway:
     async def call(self, subject: str, tool: str, arguments: Mapping[str, Any]) -> dict:
         started = time.monotonic()
         request_id = uuid4().hex
-        ctx = ToolContext(self.config, self.transport, None, {}, ())
+        ctx = ToolContext(self.config, self.transport, None, {}, (),
+                          sudo_denied_until=self._sudo_denied_until, clock=self._clock)
         name = args = host_id = result = None
         try:
             name = tool if isinstance(tool, str) and tool in TOOLS else None

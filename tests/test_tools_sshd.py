@@ -20,7 +20,7 @@ class SshdTests(SecurityToolCase):
     async def test_file(self):
         self.respond("ssh.config_file", fixture("sshd", "sshd_config"))
         for host, stderr in (("plain", b""), ("app-01", b"not allowed"), ("app-01", b"bad config")):
-            self.calls.clear()
+            self.restart_gateway()
             self.respond("ssh.effective_sudo", b"invalid", code=1, stderr=stderr)
             result = await self.success("get_sshd_config", host_id=host)
             self.assertEqual(result["data"]["source"], "file")

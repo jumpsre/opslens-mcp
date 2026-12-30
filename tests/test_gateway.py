@@ -28,6 +28,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                           "standard", ("inventory", "services"), {}, (), ())
         hosts = {"node": node, "blocked": replace(node, host_id="blocked", tool_groups=())}
         self.config = Config(".", 30, 180, 10, 1, 5, hosts, "digest")
+        self.now = 0.0
         self.transport = AsyncMock()
         self.gateway = Gateway(self.config, self.transport, ":memory:")
         self.addCleanup(self.gateway.close)
@@ -257,6 +258,57 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         for code in (124, 137):
             self.assertTrue(ToolContext.timed_out(ExecResult(code, b"", b"", False, False, None)))
 
+    def sudo_gateway(self) -> Gateway:
+        node = replace(self.config.hosts["node"], sudo=True, tool_groups=("network", "security"))
+        config = replace(self.config, hosts={"node": node, "other": replace(node, host_id="other")})
+        gateway = Gateway(config, self.transport, ":memory:", clock=lambda: self.now)
+        self.addCleanup(gateway.close)
+        return gateway
+
+    async def test_sudo_denial_expiry_and_audit(self):
+        gateway = self.sudo_gateway()
+        self.transport.return_value = ExecResult(1, b"", b"a password is required", False, False, None)
+        for elapsed, attempts in ((0, 1), (599.9, 1), (600, 2), (1201, 3)):
+            with self.subTest(elapsed=elapsed):
+                self.now = 10.0 + elapsed
+                result = await gateway.call("operator", "get_sudo_rules", {"host_id": "node"})
+                self.assertEqual(result["error"]["code"], "PERMISSION_DENIED")
+                self.assertEqual(result["error"]["details"], {"reason": "sudo_rule"})
+                self.assertEqual(self.transport.await_count, attempts)
+                end = gateway.audit.list_events()[-1]
+                self.assertEqual(end["request_id"], result["request_id"])
+                entries = [cmd["entry"] for cmd in json.loads(end["commands"])]
+                self.assertEqual(entries, [] if elapsed == 599.9 else ["sudo.rules_sudo"])
+
+    async def test_sudo_denial_isolation_and_fallback(self):
+        gateway = self.sudo_gateway()
+        denied = ExecResult(1, b"", b"not allowed", False, False, None)
+        sockets = ExecResult(0, b"tcp LISTEN 0 128 0.0.0.0:80 *:*\n", b"", False, False, None)
+        self.transport.side_effect = [denied, sockets, denied, denied, denied, sockets]
+        args = {"host_id": "node"}
+        first = await gateway.call("operator", "list_listeners", args)
+        self.assertTrue(first["partial"])
+        self.assertEqual(first["gaps"][0]["code"], "PERMISSION_DENIED")
+        for instance, host in ((gateway, "node"), (gateway, "other"), (self.sudo_gateway(), "node")):
+            result = await instance.call("operator", "get_sudo_rules", {"host_id": host})
+            self.assertEqual(result["error"]["code"], "PERMISSION_DENIED")
+        cached = await gateway.call("operator", "list_listeners", args)
+        for field in ("data", "partial", "gaps"):
+            self.assertEqual(cached[field], first[field])
+        self.assertEqual([call.kwargs["sudo"] for call in self.transport.await_args_list],
+                         [True, False, True, True, True, False])
+        commands = json.loads(gateway.audit.list_events()[-1]["commands"])
+        self.assertEqual([cmd["entry"] for cmd in commands], ["net.listen"])
+
+    async def test_only_sudo_permission_denials_are_cached(self):
+        gateway = self.sudo_gateway()
+        for code in (0, 124, 127, 1, 0):
+            self.transport.return_value = ExecResult(code, b"", b"", False, code == 124, None)
+            result = await gateway.call("operator", "list_listeners", {"host_id": "node"})
+            self.assertNotEqual(result.get("error", {}).get("code"), "INTERNAL")
+            self.assertTrue(self.transport.await_args.kwargs["sudo"])
+        self.assertEqual(self.transport.await_count, 5)
+
     async def test_global_concurrency(self):
         active = peak = 0
 
@@ -292,7 +344,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_commands_denied(self):
         self.transport.return_value = ExecResult(1, b"", b"not allowed EXAMPLE", False, False, None)
         await self.error("PERMISSION_DENIED")
-        self.assertEqual(self.transport.await_count, 9)
+        self.assertEqual(self.transport.await_count, 10)
 
     async def test_context_redaction_count(self):
         ctx = ToolContext(self.config, self.transport, None, {}, ())

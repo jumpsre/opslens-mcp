@@ -13,14 +13,18 @@ class HostTests(unittest.TestCase):
         cases = [
             ("centos7", "centos", "7", 198888, None, None, "eth0"),
             ("rocky8", "rocky", "8.9", 8640000, "vmware", True, "ens192"),
-            ("ubuntu2204", "ubuntu", "22.04", 14500, "kvm", False, "enp1s0"),
+            ("ubuntu2204", "ubuntu", "22.04", 14500, "kvm", True, "enp1s0"),
         ]
         for distro, os_id, version, uptime, virt, synced, nic in cases:
             with self.subTest(distro=distro):
                 def read(command):
                     return (FIXTURES / f"{distro}-{command}.txt").read_text()
 
-                time_sync = None if distro == "centos7" else host.parse_timesync(read("timesync"))
+                time_sync = None
+                if distro == "rocky8":
+                    time_sync = host.parse_timesync_chrony(read("timesync_chrony"))
+                elif distro == "ubuntu2204":
+                    time_sync = host.parse_timesync_files(read("timesync_files"))
                 facts = {
                     "hostname": host.parse_hostname(read("hostname")),
                     "os": host.parse_os_release(read("os_release")),
@@ -48,6 +52,21 @@ class HostTests(unittest.TestCase):
                     self.assertEqual(addresses[1], {"interface": nic, "family": "ipv6",
                                                     "address": "2001:db8::12", "prefix_len": 64})
 
+    def test_timesync_files(self):
+        directory = (FIXTURES / "unsynced-timesync_files.txt").read_text()
+        self.assertIs(host.parse_timesync_files(directory), False)
+        self.assertIsNone(host.parse_timesync_files(""))
+        self.assertIsNone(host.parse_timesync_files("/run/systemd/timesync/synchronized"))
+        self.assertIs(host.parse_timesync_files("/run/systemd/timesync\n/run/systemd/timesync/other"), False)
+
+    def test_timesync_chrony(self):
+        unsynced = (FIXTURES / "unsynced-timesync_chrony.txt").read_text()
+        self.assertIs(host.parse_timesync_chrony(unsynced), False)
+        for status in ("Insert second", "Delete second"):
+            self.assertIs(host.parse_timesync_chrony(f"Leap status : {status}"), True)
+        for text in ("", "Leap status :", "Other Leap status : Normal", "506 Cannot talk to daemon"):
+            self.assertIsNone(host.parse_timesync_chrony(text))
+
     def test_missing_fields(self):
         self.assertEqual(host.parse_os_release('ID=ubuntu'),
                          {"id": "ubuntu", "version": None, "pretty_name": None})
@@ -65,7 +84,6 @@ class HostTests(unittest.TestCase):
             host.parse_nproc: ["0", "-2", "8 cores", "1" * 5000],
             host.parse_meminfo: ["MemTotal: 1 kB", "MemTotal: 1 MB", "MemTotal: 1 kB\nMemTotal: 2 kB"],
             host.parse_virt: ["kvm extra"],
-            host.parse_timesync: ["true", "no yes"],
             host.parse_addresses: ["1: eth0 inet", "1: eth0 inet 192.0.2.2/33", "2: eth0 inet6 192.0.2.1/8",
                                    "2: eth0 inet6 invalid/64"],
         }

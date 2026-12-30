@@ -1,0 +1,2 @@
+Stratum         : 0
+Leap status     : Not synchronised

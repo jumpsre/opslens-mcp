@@ -22,8 +22,8 @@ sudo useradd --create-home --shell /bin/bash opslens-ro
 sudo passwd --lock opslens-ro
 
 # 可选：允许读日志（read_journal、read_log 需要）。这两个组只授予读权限
-sudo usermod -aG systemd-journal opslens-ro    # 读 journal
-sudo usermod -aG adm opslens-ro                # 读 /var/log 下的多数文件；RHEL 系没有 adm 组，跳过这一行
+sudo usermod -aG systemd-journal opslens-ro    # 读 journal（已加入 adm 组时可省略：adm 组同样能读系统 journal）
+sudo usermod -aG adm opslens-ro                # 读 /var/log 下的多数文件，也能读 journal；目标机没有 adm 组时跳过这一行
 
 # 放置公钥。restrict 关闭端口转发、X11、agent 转发和伪终端
 sudo install -d -m 0700 -o opslens-ro -g opslens-ro /home/opslens-ro/.ssh
@@ -103,7 +103,7 @@ read_paths = ["/etc/nginx", "/opt/orders/conf"]      # 允许读取配置的目�
 log_paths = ["/var/log/nginx", "/opt/orders/logs"]   # 允许读取日志的目录
 ```
 
-没放 sudoers 文件的主机写 `sudo = false`，OpsLens 就不会在这台机器上尝试 sudo。
+没放 sudoers 文件的主机**务必**写 `sudo = false`，OpsLens 就不会在这台机器上尝试 sudo。如果写了 `sudo = true` 而目标机没有对应规则，每条 sudo 命令的尝试都会失败，并在目标机的认证日志（`/var/log/auth.log` 或 `/var/log/secure`）里留下一条 sudo 失败记录，可能触发目标机的安全告警。OpsLens 在一条 sudo 命令被拒后 10 分钟内不再重试它，所以记录数量有限，但不会为零；`check-host` 每运行一次也会把七条命令各试一次。放置 sudoers 文件后，最多等 10 分钟或重启 `opslens serve` 即可生效。
 
 ### 放行哪些目录
 
@@ -139,7 +139,7 @@ opslens check-host app-01
 | home | 家目录不可被组或其他用户写入 | `chmod go-w` |
 | sudo-rules | 没有通用 sudo，也没有模板之外的命令 | 删除多余的 sudo 规则 |
 | sudo-listeners、sudo-connections、sudo-crontabs、sudo-docker、sudo-logins、sudo-sudoers、sudo-sshd | 七条 sudo 命令各自可用 | 仅警告，并说明哪个工具会降级：见第三步，或把该主机设为 `sudo = false` |
-| log-groups | 账户在 `systemd-journal` 与 `adm` 组 | 仅警告：`read_journal` 或 `/var/log` 下的日志读不到。RHEL 系没有 `adm` 组属正常 |
+| log-groups | 账户在 `adm` 组（可读 journal 和 `/var/log` 下的多数文件），或至少在 `systemd-journal` 组（可读 journal） | 仅警告：不在 `adm` 组时 `/var/log` 下的日志多数读不到；两个组都不在时 `read_journal` 也不可用 |
 
 任何一项不通过，命令以退出码 1 结束。先修正再使用。
 

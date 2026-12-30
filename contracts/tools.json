@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.4.1",
+  "contract_version": "0.4.2",
   "tools": [
     {
       "name": "list_hosts",
@@ -47,7 +47,8 @@
         "nproc",
         "cat /proc/meminfo",
         "systemd-detect-virt",
-        "timedatectl show -p NTPSynchronized --value",
+        "stat -c %n /run/systemd/timesync /run/systemd/timesync/synchronized",
+        "chronyc -n tracking",
         "ip -o addr show"
       ]
     },

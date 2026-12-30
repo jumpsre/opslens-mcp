@@ -11,6 +11,8 @@ from .. import catalog, redact
 from ..config import Config, HostConfig
 from ..executor import ExecResult, Transport
 
+_SUDO_DENIAL_TTL_S = 600
+
 
 class ToolError(Exception):
     def __init__(self, code: str, reason: str | None = None) -> None:
@@ -34,14 +36,20 @@ class ToolContext:
     commands: list[dict[str, Any]] = field(default_factory=list)
     gaps: list[dict[str, str]] = field(default_factory=list)
     redactions: int = 0
+    sudo_denied_until: dict[tuple[str, str], float] = field(default_factory=dict)
+    clock: Callable[[], float] = time.monotonic
 
     async def run(self, entry_id: str, **params: Any) -> ExecResult:
         if self.host is None or entry_id.startswith("check."):
             raise ToolError("DENIED")
         argv = catalog.render(entry_id, **params)
         entry = catalog.ENTRIES[entry_id]
-        if entry.sudo and not self.host.sudo:
-            return ExecResult(1, b"", b"not allowed", False, False, None)
+        if entry.sudo:
+            key = (self.host.host_id, entry_id)
+            deadline = self.sudo_denied_until.get(key)
+            if not self.host.sudo or (deadline is not None and self.clock() < deadline):
+                return ExecResult(1, b"", b"not allowed", False, False, None)
+            self.sudo_denied_until.pop(key, None)
 
         command = {"entry": entry_id, "sudo": entry.sudo, "exit_code": None, "bytes_out": 0}
         self.commands.append(command)
@@ -54,6 +62,8 @@ class ToolContext:
         command.update(exit_code=result.exit_code, bytes_out=len(result.stdout))
         if result.failure:
             raise ToolError("UNAVAILABLE", result.failure)
+        if entry.sudo and not self.timed_out(result) and self.is_permission_denied(result):
+            self.sudo_denied_until[key] = self.clock() + _SUDO_DENIAL_TTL_S
         return result
 
     @staticmethod

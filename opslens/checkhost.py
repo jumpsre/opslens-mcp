@@ -80,14 +80,12 @@ def _log_groups(result: ExecResult) -> Check:
     groups = result.stdout.split()
     if _error(result) or not groups:
         return Check("log-groups", "WARN", "Cannot determine log groups")
-    warnings = []
+    if b"adm" in groups:
+        return Check("log-groups", "PASS", "The adm group provides journal and log file access")
+    detail = "Missing adm group (normal on RHEL). Most files under /var/log may be unreadable."
     if b"systemd-journal" not in groups:
-        warnings.append("Missing systemd-journal group. read_journal unavailable.")
-    if b"adm" not in groups:
-        warnings.append("Missing adm group (normal on RHEL). Most files under /var/log may be unreadable.")
-    if warnings:
-        return Check("log-groups", "WARN", " ".join(warnings))
-    return Check("log-groups", "PASS", "Both log groups present")
+        detail += " Missing systemd-journal group as well. read_journal unavailable."
+    return Check("log-groups", "WARN", detail)
 
 
 def _permissions(result: ExecResult) -> Check:
@@ -118,7 +116,10 @@ def _sudo_access(name: str, tool: str, program: str, result: ExecResult) -> Chec
 
 
 def _sudo_rules(result: ExecResult, enabled: bool) -> Check:
-    missing = Check("sudo-rules", "WARN" if enabled else "PASS", "Sudo not configured")
+    detail = "Sudo not configured"
+    if enabled:
+        detail += ". Set sudo = false for this host to avoid failed sudo records in the target's auth log."
+    missing = Check("sudo-rules", "WARN" if enabled else "PASS", detail)
     unsafe = Check("sudo-rules", "FAIL", "Sudo rule outside approved catalog")
     listing = result.stdout.strip()
     if result.truncated or result.timed_out or result.failure:

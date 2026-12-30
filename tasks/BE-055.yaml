@@ -1,0 +1,47 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-055
+title: 配置：[server] 与 [principals.*]（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: []
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  按 contracts/python-api.md "0.5.0 新增" 的 opslens.config 一节与 contracts/schemas/config.json 实现：
+  ServerConfig、Principal 两个数据类；Config 新增 server、principals 两个带默认值的字段（排在既有字段之后，既有按位置构造 Config 的代码不得受影响）；
+  load 的全部新增校验（hosts 引用的主机必须存在、"*" 只能单独出现、摘要不得重复、expires 是合法日期、listen 为 IP 字面量加端口（IPv6 用方括号）、
+  behind_proxy 与 TLS 文件的组合规则、回环地址要求）。默认值见契约。调用方名称须匹配 ^[a-z][a-z0-9_.-]{0,63}$。
+  contracts/examples/config.http.example.toml 必须能被 load 接受（示例中的 TLS 与密钥文件不需要存在：load 不读取它们）。
+  没有 [server] 与 [principals] 的既有配置行为完全不变。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - 示例 HTTP 配置加载成功，字段值与文件一致
+  - 契约列出的每条新增校验各有拒绝用例，ConfigError 的消息指出字段
+  - 既有 test_config 用例不改动仍通过
+scope:
+  allow:
+    - opslens/config.py
+    - tests/test_config.py
+    - tests/test_config_http.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: config
+      run: python3 -m unittest discover -s tests -p "test_config*.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

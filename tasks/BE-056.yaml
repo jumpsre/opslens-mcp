@@ -1,0 +1,45 @@
+# ccx task card. Schema: task-card.schema.json
+id: BE-056
+title: 令牌与认证：opslens.auth（契约 0.5.0）
+owner: codex
+type: backend
+skills: [backend-development, backend-testing]
+risk: medium
+depends_on: [BE-055]
+contracts: [contracts/python-api.md, contracts/errors.md]
+context_files: [contracts/examples/config.http.example.toml, docs/spec/11-data-persistence.md, docs/spec/12-security.md]
+description: |
+  新模块 opslens/auth.py，按 contracts/python-api.md 的 opslens.auth 一节实现 new_token、token_digest、AuthResult、Authenticator。
+  要点：与每个调用方的摘要用 hmac.compare_digest 比较且不提前返回；expires 当天仍有效；封禁规则（窗口内失败达到上限后封禁，
+  封禁期间正确令牌也返回 blocked 并给出 retry_after_s，封禁期间的请求不延长封禁，成功不清零计数）；来源表上限 10000 并淘汰最久未出现的；
+  token 为 None、空串、非 "olt_" 形态时为 missing 或 invalid（None 与空串为 missing，其余不匹配为 invalid）。
+  两个时钟（日期用 clock，窗口与封禁用 monotonic）都从构造参数注入。模块不得记录或返回令牌本身。
+  通用要求：只用标准库；不要在测试里写墙上时间断言（时钟一律注入）；测试数据里的令牌用运行时生成的值或明显的占位串
+  （仓库的密钥扫描会拦截形如 token/secret/password = "长字符串" 的赋值，变量名与配置键请避开这些词，摘要用 "ab" * 32 这类表达式）。
+acceptance:
+  - new_token 的格式与长度符合契约，连续生成不重复
+  - 通过、missing、invalid、expired、blocked 各有用例；封禁的起止与 retry_after_s 用注入时钟验证
+  - 来源表超过上限时内存不继续增长
+scope:
+  allow:
+    - opslens/auth.py
+    - tests/test_auth.py
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: auth
+      run: python3 -m unittest discover -s tests -p "test_auth.py"
+      timeout_sec: 300
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+limits:
+  timeout_sec: 1500
+  idle_timeout_sec: 600
+  max_fix_attempts: 2
+network: false

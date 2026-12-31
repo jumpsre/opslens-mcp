@@ -2,7 +2,7 @@
 
 - 日期：2026-12-31
 - 代码：`ccx/plan-v0.2` @ `36166c7`（CT-011、BE-063、BE-064、FE-033、CT-012 已合并）
-- 结论：无 FAIL。普通账户（无 sudo）真机 34/34 PASS；只读服务账户 + sudo 的路径 NOT RUN（运维节点的常驻服务尚未升级）。
+- 结论：无 FAIL。普通账户（无 sudo）真机 34/34 PASS；只读服务账户 + sudo 经 HTTPS 常驻服务 17/17 PASS（见第 5 节）。
 
 ## 1. 自动化测试（Mock）
 
@@ -36,7 +36,24 @@
 
 ## 4. NOT RUN
 
-- 只读服务账户 `opslens-ro` + sudo（完整端口归属）经 HTTPS 常驻服务调用新工具：运维节点 `/opt/opslens` 仍是旧版本，需用户执行 `upgrade-node.sh`（新源码已放在 `~/opslens-test/src`）。
 - 真正分布在多台主机上的集群（主从、哨兵、rabbitmq 集群）被归并成一套部署；跨主机客户端进入 `in_scope_hosts`：只有一台目标机，仅 Mock 覆盖。
 - 已格式化未挂载的盘（`formatted_unmounted`）、LVM、多路径：仅样例覆盖。
 - 其他发行版；真实大模型客户端按 `handover-review` 的 G 组出整改方案。
+
+## 5. 真机测试（只读服务账户 + sudo，经 HTTPS 常驻服务）
+
+用户执行 `upgrade-node.sh` 后（服务 11:34 重启，契约 0.7.1 的代码）。客户端在开发机，经 HTTPS 调用 187.3 上的 systemd 服务，服务以 `opslens-ro` 连接 187.4。脚本：`realhost-2026-12-31-m5-readonly.py`。17/17 PASS。
+
+| 场景 | 结果 | 要点 |
+|---|---|---|
+| 工具清单（2 项） | PASS | 全权调用方看到 29 个工具；受限调用方（只开 inventory、resources）看得到 `list_block_devices`，看不到 `summarize_middleware` |
+| 块设备与路径（3 项） | PASS | 候选盘 `[sdb]`；`/home` 在系统盘；别的用户的私有家目录（0750）内的路径：只读账户进不去，`path_lookup` 为 `null` 并有缺口，其余结果照常 |
+| 中间件汇总（6 项） | PASS | sudo 生效，`attribution` 为 `full`、无归属缺口；**其他用户**运行的两个 redis 的端口经 sudo 正确归属，pid 与目标机上实际一致；本机客户端连 6380 后计数为 1；两个主机名指向同一地址时出现地址冲突缺口，结果中无地址 |
+| 授权（3 项） | PASS | 经 HTTPS 的五种拒绝情形（工具组未开、主机不在范围、主机不存在在首/尾、混合）响应完全相同；受限调用方只能看自己范围内的主机 |
+| sudo 审计（1 项） | PASS | 目标机 auth.log：本次只经 sudo 执行了 `ss -H -lntup` 与 `ss -H -tnp state established`，均在已批准的 8 条内，无被拒记录 |
+| 目标机未被改动（1 项） | PASS | `/etc`、`sudoers.d`、`ssh`、`passwd`、`group`、`fstab`、块设备布局前后一致 |
+
+说明：
+- 未改动检查里去掉了 `/tmp` 的修改时间。实测 OpsLens 空闲时该目录每约 33 秒就被目标机上的后台进程改动一次；逐个调用三个新工具时它没有变化。
+- F-10 已修订为契约 0.7.2（CT-013）。
+- 由本节得到的使用提示已写入 `handover-review`：`path_lookup` 为 `null` 时改查上级目录。

@@ -79,7 +79,7 @@ description: 用 OpsLens 只读工具对准备交付运维（交维）的应用�
 
 | 检查项 | 取证 | 判定 |
 |---|---|---|
-| G1 数据盘已挂载并在使用 | `list_block_devices` 的 `unused_candidates` 与各设备的 `state`；对应用和中间件的数据目录、日志目录调用 `get_disk_usage`（带 `path`）看 `path_lookup.on_root_filesystem` | 有未使用的候选盘，同时数据目录落在系统盘上 → 不合规。候选盘存在但数据已在别的数据盘上 → 只记录，请研发说明用途。`formatted_unmounted` 的盘可能有数据，整改建议里不要写格式化 |
+| G1 数据盘已挂载并在使用 | `list_block_devices` 的 `unused_candidates` 与各设备的 `state`；对应用和中间件的数据目录、日志目录调用 `get_disk_usage`（带 `path`）看 `path_lookup.on_root_filesystem` | 有未使用的候选盘，同时数据目录落在系统盘上 → 不合规。候选盘存在但数据已在别的数据盘上 → 只记录，请研发说明用途。`formatted_unmounted` 的盘可能有数据，整改建议里不要写格式化。`path_lookup` 为 `null`（只读账户进不去该目录，例如在某个用户的私有家目录下）时改查它的上级目录，并在报告里写明查的是哪一级 |
 | G2 同一种中间件的套数 | `summarize_middleware` 的 `software[].deployment_count` 与 `deployments` | 同一种软件有多套 → 逐套列出节点、端口、客户端，请研发说明每套的用途并评估合并。套数多本身不算不合规，无人使用或用途重复才算 |
 | G3 单点 | `deployments[].flags` 含 `single_node`；应用自身按 A 组找到的单元在几台主机上运行 | 承载业务数据或被多个应用依赖的单节点 → 不合规，整改为该软件的冗余部署形态。`co_located_instances`（多个节点在同一台主机）不算冗余 |
 | G4 无人使用的部署 | `flags` 含 `no_clients_observed` | 只能写"采集时没有观察到客户端连接"，列为待研发确认，不能写"无人使用"。`other_address_count`、`local_connection_count` 为 `null` 是没取到，不是 0 |

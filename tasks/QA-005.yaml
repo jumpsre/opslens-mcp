@@ -1,0 +1,28 @@
+# ccx task card. Schema: task-card.schema.json
+id: QA-005
+title: M5 端到端：新工具经真实网关与回环 sshd；修正端到端里的工具数
+owner: claude
+type: test
+risk: low
+depends_on: [INF-003]
+contracts: [contracts/python-api.md]
+description: |
+  发布检查发现 tests/e2e/test_http.py 仍断言 27 个工具（端到端不在默认发现范围内，FE-033 漏改）。改为 29。
+  新增 tests/e2e/test_loopback_m5.py：list_block_devices、get_disk_usage 的 path、summarize_middleware（两主机、拒绝、审计）。
+acceptance:
+  - 端到端用例全部通过且 0 跳过（OPSLENS_REQUIRE_SSHD=1）
+scope:
+  allow:
+    - tests/e2e/**
+  deny:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens tests
+      timeout_sec: 120
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 300
+network: false

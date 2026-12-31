@@ -1,0 +1,28 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-013
+title: 契约 0.7.2：path_lookup 伪文件系统举例的文字修订（真机测试 F-10）
+owner: claude
+type: docs
+risk: low
+depends_on: [CT-012]
+contracts: [contracts/python-api.md, contracts/tools.json]
+description: |
+  用户 2026-12-31 确认。/proc、/sys、/dev 在路径拒绝清单内，先被拒绝；契约举例去掉 proc，写明该顺序。行为不变。
+  同时在 handover-review 写明：path_lookup 为 null 时改查上级目录；CHANGELOG 的契约版本同步。
+acceptance:
+  - contracts/validate.py 通过；全量测试通过；09 有 0.7.2 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+    - skills/handover-review/SKILL.md
+    - CHANGELOG.md
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: skills
+      run: python3 -m unittest discover -s tests -p "test_skills.py"
+      timeout_sec: 120
+network: false

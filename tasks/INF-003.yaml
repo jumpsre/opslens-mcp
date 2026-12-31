@@ -1,0 +1,31 @@
+# ccx task card. Schema: task-card.schema.json
+id: INF-003
+title: 版本号定稿为 0.3.0rc1
+owner: claude
+type: docs
+risk: low
+depends_on: [CT-013, FE-033]
+contracts: []
+context_files: [docs/reports/integration-2026-12-31-m5.md]
+description: |
+  用户 2026-12-31 决定以 0.3.0rc1 发布候选版（含 M5 第一批）。修改版本号、CHANGELOG 标题与 README 状态行。
+acceptance:
+  - 版本号三处一致；全量测试通过
+scope:
+  allow:
+    - pyproject.toml
+    - opslens/__init__.py
+    - CHANGELOG.md
+    - README.md
+verify:
+  commands:
+    - name: compile
+      run: python3 -m compileall -q opslens
+      timeout_sec: 120
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+    - name: docs
+      run: python3 -m unittest discover -s tests -p "test_docs.py"
+      timeout_sec: 120
+network: false

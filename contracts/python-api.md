@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.7.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.7.2。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -483,7 +483,7 @@ def configure_logging(stream=None) -> None
 - 没给 `path` 时结果中**没有** `path_lookup` 键，行为与 0.6 完全相同。
 - 给了 `path`：先按拒绝清单检查（命中 → 整个调用 `DENIED`），再执行 `disk.path_fs`。输出取最后一行，按 `df -PT` 的列解析；`on_root_filesystem` 为挂载点等于 `/`。`path` 原样回显。
 - 命令失败（路径不存在、无权进入）或解析失败：`path_lookup` 为 `null`，记 `UNSUPPORTED` 缺口（字段 `path_lookup`，固定句子 `Path not found or not accessible.`），其余结果照常返回。
-- 伪文件系统上的路径（`proc`、`tmpfs` 等）照常返回，不因 `filesystems` 列表略去伪文件系统而略去。
+- 伪文件系统上的路径（如 `tmpfs` 上的 `/run`）照常返回，不因 `filesystems` 列表略去伪文件系统而略去。`/proc`、`/sys`、`/dev` 下的路径在拒绝清单内，按上一条先返回 `DENIED`（0.7.2 修订举例，行为未变）。
 
 **跨主机中间件汇总（`summarize_middleware`）**
 - 软件识别用 `get_cluster_evidence` 的已知软件表与匹配规则，逐字相同。

@@ -1,6 +1,6 @@
 # 内部 Python 接口契约
 
-契约版本 0.7.0。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
+契约版本 0.7.1。约定核心模块（Codex 实现）与 MCP 服务层、CLI、测试（Claude 接线）之间的接口。除此处列出的名称外，模块内部结构由实现决定。
 
 核心模块只用标准库，不得导入 `mcp`。
 
@@ -488,7 +488,7 @@ def configure_logging(stream=None) -> None
 **跨主机中间件汇总（`summarize_middleware`）**
 - 软件识别用 `get_cluster_evidence` 的已知软件表与匹配规则，逐字相同。
 - **实例**：同一主机上同一软件的匹配进程，按父子关系（`ppid` 指向同一软件的另一个匹配进程）连成的一组算一个实例。例：一个 `postmaster` 及其子进程是一个实例；同机两个各自启动的 `redis-server` 是两个实例。`pids` 排序；`units`、`listening_ports` 的取法与 `get_cluster_evidence` 的组件相同，但只算该实例自己的 pid。
-- **地址表**：每台成功检查的主机的全部非回环地址（`host.addresses`）映射到它的 `host_id`。同一地址出现在两台及以上主机上（如各机相同的容器网桥地址、漂移中的虚拟地址）时不进入地址表。
+- **地址表**：每台成功检查的主机的全部非回环地址（`host.addresses`）映射到它的 `host_id`。同一地址出现在两台及以上主机上（如各机相同的容器网桥地址、漂移中的虚拟地址）时不进入地址表；只要有这样的地址（链路本地地址除外），记一条 `UNSUPPORTED` 缺口（字段 `deployments`，固定句子 `Addresses claimed by more than one host were ignored; deployments may be split.`，不含地址与主机）（0.7.1）。地址表以各主机自报为准：一台主机把不属于它的地址报为自己的，无法识别，这是设计限制。
 - **相连**：实例 A 的某个 pid 持有一条已建立连接，其对端 (地址, 端口) 落在同一软件的另一个实例 B 上：地址经地址表属于 B 所在主机（B 与 A 同机时，对端地址为回环地址或本机地址），端口是 B 的监听端口。相连关系无方向。
 - **部署**：同一软件的实例按"相连"取连通分量，每个分量是一个部署。`node_count` 为实例数，`host_count` 为涉及的主机数。部署按 (软件名, 第一个节点的 host_id, 第一个节点的最小 pid) 排序；节点按 (host_id, 最小 pid) 排序。
 - **客户端**：到该部署任一节点监听端口的入站已建立连接，对端不是同一部署节点的：
@@ -496,10 +496,12 @@ def configure_logging(stream=None) -> None
   - 对端是回环地址或本机地址 → 计入 `local_connection_count`（连接数）；
   - 其余 → `other_address_count` 为不同对端地址的个数。**不返回这些地址本身。**
   - 入站连接只需要本地端口，不需要 sudo。某节点的监听端口未能归属（见下）时，该部署的两个计数为 `null`。
+  - 某节点所在主机的已建立连接清单未取到或不完整（命令失败、超时、连接中断、输出被截断、有行无法解析）时，该部署的两个计数同样为 `null`，`in_scope_hosts` 只列已观察到的，并记一条 `UNSUPPORTED` 缺口（字段 `deployments`，固定句子 `Connection data missing on some hosts; client counts unknown.`，不指出主机）（0.7.1）。
 - **标志**：`single_node`（`node_count` 为 1）；`no_clients_observed`（`in_scope_hosts` 为空且两个计数都为 0；计数为 `null` 时不给此标志）；`co_located_instances`（有两个及以上节点在同一主机上）。
 - `software`：每种软件一行，`deployment_count`、`instance_count`、`host_count`，按软件名排序。
 - **归属**：`hosts[].attribution` 的含义与 `get_cluster_evidence.peer_attribution` 相同。不是 `full` 的主机上，实例的出站连接无法归属到 pid，"相连"关系可能缺失，同一套集群可能被拆成多个部署；此时记 `PERMISSION_DENIED` 缺口（字段 `deployments`），说明部署数可能偏大。
-- 上限：每个部署 50 个节点、共 200 个部署，超出截断并记 `TRUNCATED`。
+- 上限：每台主机每种软件最多计 256 个实例（0.7.1；在归并成部署之前截断）；每个部署 50 个节点、共 200 个部署。超出截断并记 `TRUNCATED`。
+- 合并各主机结果的计算也在 120 秒时限之内，且不得阻塞其他调用（0.7.1）。
 - 结果中不含命令行、不含对端地址，各敏感级别下输出相同；主机是否可用按 `get_cluster_evidence` 的规则。
 - 这是某一时刻的快照：空闲时没有连接的客户端不会出现；未传入的主机上的实例和客户端不可见。工具说明中已写明，Skill 须在报告中写明观察时间。
 

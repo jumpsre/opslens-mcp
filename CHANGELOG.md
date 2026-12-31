@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布
+## 0.3.0rc1（2026-12-31，发布候选）
 
 ### M5 第一批：交维整改取证（契约 v0.7.2）
 - 新工具 `list_block_devices`：磁盘、分区、LVM 的层级与状态，`unused_candidates` 列出未挂载、未被使用、不小于 1 GiB 的设备。

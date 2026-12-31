@@ -1,5 +1,5 @@
 {
-  "contract_version": "0.7.1",
+  "contract_version": "0.7.2",
   "tools": [
     {
       "name": "list_hosts",

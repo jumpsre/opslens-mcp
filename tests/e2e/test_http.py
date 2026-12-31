@@ -167,7 +167,7 @@ labels = {{ env = "test" }}
                 tools = await session.list_tools()
                 facts = await session.call_tool("get_host_facts", {"host_id": "app"})
                 disks = await session.call_tool("get_disk_usage", {"host_id": "app"})
-        self.assertEqual(len(tools.tools), 27)
+        self.assertEqual(len(tools.tools), 29)
         self.assertFalse(facts.isError)
         self.assertEqual(check_result(facts.structuredContent), [])
         self.assertEqual(facts.structuredContent["data"]["hostname"], socket.gethostname())

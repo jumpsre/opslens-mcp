@@ -1,0 +1,26 @@
+# ccx task card. Schema: task-card.schema.json
+id: CT-012
+title: 契约 0.7.1：summarize_middleware 三处行为的文字补充（不改数据结构）
+owner: claude
+type: docs
+risk: low
+depends_on: [BE-064]
+contracts: [contracts/python-api.md, contracts/tools.json]
+description: |
+  用户 2026-12-31 确认。把 BE-064 对抗审核后已实现的三处行为写入契约：连接清单缺失或不完整时客户端计数为 null；
+  同一地址被多台主机声明时记缺口；每台主机每种软件最多计 256 个实例。另记录地址自报的设计限制。不改 schema 与示例。
+acceptance:
+  - contracts/validate.py 通过；全量测试通过；09 有 0.7.1 记录
+scope:
+  allow:
+    - contracts/**
+    - docs/spec/**
+verify:
+  commands:
+    - name: contracts
+      run: python3 contracts/validate.py
+      timeout_sec: 60
+    - name: baseline
+      run: python3 -m unittest discover -s tests -p "test_baseline.py"
+      timeout_sec: 120
+network: false
